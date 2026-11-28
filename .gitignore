@@ -50,3 +50,4 @@ build-host/cJSON
 *old
 .~lock.*
 main/hhg-flash.bin
+hardware/shield/hhg-shield-backups
