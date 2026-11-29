@@ -1,0 +1,448 @@
+# Shield hardware — Hi Happy Garden
+
+Stato al 2026-11-29. Documento di progetto. Lo schema KiCad (fogli A3) e una prima bozza del PCB
+con sbroglio automatico sono in `hardware/shield/` (§9). Il firmware non è ancora stato
+modificato: i task sono descritti nel §8.
+
+## 1. Sommario
+
+Lo shield è la scheda principale del controller. Alimenta tutto da un trasformatore a 24 VAC e
+porta la Raspberry Pi Pico 2 W su due strip femmina.
+
+- **Alimentazione:** ingresso 24 VAC, che alimenta sia le elettrovalvole sia la Pico (5 V verso
+  VSYS). Non c'è tensione di rete sulla scheda.
+- **Uscite:** 4 zone più un'uscita per la valvola generale o il relè della pompa (MV), con
+  relè sulla scheda pilotati da transistor.
+- **Diagnostica nuova:** feedback reale dell'uscita di ogni zona, misura della corrente sul
+  ritorno comune, protezione hardware dal corto, controllo della presenza dei 24 V.
+- **Sulla scheda:** RTC DS3231 con batteria tampone.
+- **Fuori dalla scheda:** pannello frontale (display, encoder, pulsante, LED RGB) su una scheda
+  separata, collegata con un connettore a 12 poli.
+
+Rispetto allo schema di sviluppo attuale (`documents/hw_scheme.drawio`, con modulo relè e moduli
+RTC e display esterni) i pin esistenti non cambiano. Si aggiungono soltanto segnali sui GPIO liberi.
+
+## 2. Valvole: standard di riferimento
+
+Le centraline da rete usano elettrovalvole a **24 VAC, 50/60 Hz**, collegate con un filo per zona
+e un ritorno comune (COM).
+
+| Caratteristica | Valore tipico (da verificare sul datasheet delle valvole scelte) |
+|---|---|
+| Corrente di spunto | circa 0,3–0,45 A per alcune decine di ms |
+| Corrente di mantenimento | circa 0,2–0,3 A |
+| Resistenza della bobina | circa 20–60 Ω |
+
+Le valvole bistabili (latching) a 9–12 VDC delle centraline a batteria **non sono supportate**:
+richiederebbero un ponte H.
+
+Il firmware irriga **una zona alla volta**: si attiva solo la testa della coda di erogazione
+(`main/src/apps/sprinkler.rs:204`). Per questo basta un solo sensore di corrente sul ritorno
+comune. Con la valvola generale accesa, la corrente massima normale è di circa 0,6 A.
+
+## 3. Architettura
+
+```
+24 VAC ~A ─┬─ F1 (PTC logica) ─ TVS ─ ponte ─ C bulk ─┬─ buck 5 V ─ D Schottky ─ VSYS (Pico)
+           │                                           ├─ partitore ─ GP28 (presenza 24 V)
+           │                                           └─ (rail 5 V: bobine relè, sensore Hall, LM393)
+           │
+           └─ F2 (PTC valvole) ─ K5 (generale) ─┬─ MV
+                                                ├─ K1 ─ Z1 ─┐
+                                                ├─ K2 ─ Z2 ─┤  valvole
+                                                ├─ K3 ─ Z3 ─┤
+                                                └─ K4 ─ Z4 ─┘
+24 VAC ~B ──────────────────── sensore Hall ─────────────────── COM
+```
+
+- I contatti dei relè commutano direttamente i 24 VAC grezzi. Il ponte raddrizzatore alimenta
+  solo la logica.
+- **Due PTC separati:** F1 protegge la logica, F2 le valvole. Con un solo PTC, un corto su una
+  valvola lo farebbe scattare togliendo l'alimentazione anche alla Pico, che non potrebbe più né
+  reagire né segnalare il guasto.
+- **K5** fa due cose: taglia l'alimentazione di tutte le zone (è l'unico modo per fermare
+  l'acqua se un relè di zona resta incollato) e alimenta l'uscita MV per la valvola generale
+  o la pompa.
+- Il lato a 24 VAC dei carichi **non è riferito al GND della logica**. Per questo feedback e
+  misura di corrente sono isolati (optoisolatori e sensore a effetto Hall).
+
+## 4. Alimentazione
+
+| Rail | Sorgente | Carichi | Note |
+|---|---|---|---|
+| 24 VAC | trasformatore esterno | valvole, ponte | trasformatore di sicurezza (EN 61558), 24 VAC, almeno 1 A (24 VA) |
+| DC bus | ponte + C bulk | buck, partitore GP28 | circa 34 V nominali, fino a circa 40 V con la rete alta |
+| 5 V | buck | VSYS (tramite Schottky), bobine dei relè, sensore Hall, LM393 | buck con **ingresso di almeno 60 V**, 1,5–2 A |
+| 3V3 | `3V3_OUT` della Pico (pin 36) | DS3231, pull-up, pannello frontale | carico stimato < 100 mA |
+
+Il datasheet della Pico raccomanda di tenere sotto i 300 mA il carico sul pin `3V3_OUT`.
+
+- **Alimentazione della Pico:** il 5 V entra in VSYS (pin 39) attraverso uno Schottky (SS14 o
+  MBR120, come nello schema di sviluppo). Così la Pico resta collegabile via USB per debug
+  anche con lo shield alimentato: il diodo VBUS→VSYS interno alla Pico e lo Schottky dello
+  shield fanno da OR-ing.
+- **Buck: TPS54360** (ingresso 4,5–60 V), non sincrono, con diodo B360. L'LM2596 originale
+  arriva solo a 40 V: troppo poco con un trasformatore a vuoto. Dimensionamento nel §4.1.
+- **Protezioni d'ingresso:** PTC F1 da 0,5 A per la logica e F2 da 1,1 A per le valvole
+  (correnti di mantenimento), entrambi con tensione nominale di almeno 60 V. TVS bidirezionale
+  SMBJ40CA sul lato logica. Il picco a rete alta è di circa 37 V (24 VAC + 10 %), quindi la TVS
+  deve avere una tensione di lavoro di almeno 40 V. Il condensatore bulk è da 470 µF 63 V.
+- **Reset:** pulsante su RUN (pin 30) verso GND, utile in banco.
+
+### 4.1 Dimensionamento del buck
+
+Calcolato con le equazioni della procedura di progetto del datasheet TI **SLVSBB4G**
+(§8.2.2, numeri di equazione tra parentesi). Costanti dal datasheet: V_REF 0,8 V,
+gm_ea 350 µA/V, gm_ps 12 A/V, tempo di on minimo 135 ns.
+
+Ipotesi di progetto: V_OUT 5 V, I_OUT massima **1,5 A** (carico stimato circa 0,8 A, vedi
+bilancio), V_IN massima di progetto **45 V** (DC bus a vuoto circa 42 V), V_IN minima 20 V,
+f_SW 400 kHz, diodo 0,7 V, DCR dell'induttore 50 mΩ (ipotesi).
+
+| Grandezza | Calcolo | Scelta |
+|---|---|---|
+| Frequenza massima | (25) 706 kHz e (26) 1018 kHz anche a 60 V | 400 kHz, ampio margine |
+| RT | (27) 101756 / 400^1,008 = 242,5 kΩ | **243 kΩ** |
+| Partitore FB | (42) R_HS = R_LS × (V_OUT − 0,8) / 0,8 | **52,3 kΩ / 10 kΩ 1 %** → 4,98 V |
+| Induttore | (28) L_min = 24,7 µH a 45 V con K_IND 0,3 | **33 µH** (il 22 µH di prima era troppo piccolo) |
+| Ripple dell'induttore | (29) 0,34 A a 45 V, 0,28 A a 20 V (deve restare > 0,15 A) | ok |
+| Picco nell'induttore | (31) 1,67 A | Isat ≥ 5,5 A consigliata dal datasheet (limite di corrente del TPS54360), minimo assoluto > 1,7 A |
+| C_OUT per gradino di carico | (32) > 25 µF (gradino 1 A, 4 %) | |
+| C_OUT per sovraelongazione | (33) > 32,4 µF (da 1,5 A a 0,5 A) | |
+| C_OUT per ripple | (34) > 4,2 µF; ESR (35) < 74 mΩ | |
+| C_OUT scelto | 2 × 47 µF 10 V X5R/X7R; 58,3 µF effettivi e 2,5 mΩ come nell'esempio TI | **2 × 47 µF 10 V** |
+| C_IN | almeno 3 µF effettivi X5R/X7R, tensione > V_IN max (§8.2.2.6) | **2 × 2,2 µF 100 V** (C3, C22) |
+| Polo del modulatore | (44) 1,5 A / (2π × 5 V × 58,3 µF) = 819 Hz | |
+| Zero dell'ESR | (45) 1 / (2π × 2,5 mΩ × 58,3 µF) = 1092 kHz | |
+| Frequenza di crossover | (46) 29,9 kHz, (47) 12,8 kHz → si usa la minore | **f_co 12,8 kHz** |
+| R_COMP (R2) | (48) (2π f_co C_OUT / gm_ps) × (V_OUT / (V_REF gm_ea)) = 6,98 kΩ | **6,98 kΩ** |
+| C_COMP (C5) | (49) 1 / (2π R_COMP f_p) = 27,8 nF | **27 nF** (zero a 845 Hz) |
+| C_P (C6) | (50) 20,9 pF, (51) 114 pF → si usa la maggiore | **120 pF** (polo a 190 kHz) |
+| BOOT (C4) | 0,1 µF ceramico tra BOOT e SW (§8.2.2.7) | 100 nF |
+| EN | aperto: il convertitore parte quando VIN supera l'UVLO (§7.4.1) | nessun componente |
+
+- Il datasheet avverte che questo metodo ignora la compensazione di pendenza interna, quindi il
+  crossover reale sarà un po' più basso di quello calcolato. **Da verificare sul banco** con un
+  gradino di carico, o con una misura di guadagno e fase del loop.
+- La capacità effettiva di C7 e C8 dipende dal componente scelto (curva di derating DC del
+  costruttore). Se è molto diversa da 58,3 µF vanno ricalcolati (44)–(51).
+- Il diodo B360 (60 V, 3 A) soddisfa il requisito di tensione inversa ≥ V_IN max e di corrente di
+  picco > corrente massima nell'induttore (§8.2.2.5).
+
+### Bilancio del 5 V (stima)
+
+| Carico | Corrente |
+|---|---|
+| Pico 2 W con WiFi attivo | qualche centinaio di mA di picco (da misurare) |
+| Bobina relè 5 V | circa 70–90 mA ciascuna; normalmente 2 attive (zona + K5) |
+| Sensore Hall + LM393 | circa 15 mA |
+| 3V3 (DS3231, pannello, LED) | < 100 mA, preso attraverso il regolatore della Pico |
+
+Con un buck da 1,5 A c'è margine anche con tutti e 5 i relè eccitati per un guasto.
+
+## 5. Blocchi funzionali
+
+### 5.1 Pilotaggio dei relè (K1–K5)
+
+GPIO → 1 kΩ → base di un NPN (MMBT2222A), più 10 kΩ dalla base a GND, per avere il relè
+spento durante reset e flash. Diodo 1N4148W in antiparallelo alla bobina. Relè SRD-05VDC-SL-C
+(bobina a 5 V; le valvole assorbono < 0,5 A). Opzionale: un LED per relè.
+
+Piedinatura **verificata** sul datasheet Sanyou SRD (V3.2, pagina 3: schema dei collegamenti e
+foratura "1c", vista dal basso), confrontandolo con il footprint KiCad
+`Relay_SPDT_SANYOU_SRD_Series_Form_C` (vista dall'alto, quindi specchiata):
+
+| Pad | Posizione nel footprint | Foro | Funzione |
+|---|---|---|---|
+| 1 | (0; 0) | Ø1,3 | comune |
+| 2, 5 | (1,95; ±6) | Ø1,0 | bobina |
+| 3 | (14,15; +6,05) | Ø1,3 | NO (usato per le uscite) |
+| 4 | (14,2; −6) | Ø1,3 | NC (non collegato) |
+
+Interassi del datasheet: comune–bobina 2,0 mm, bobina–contatti 12,2 mm, file a ±6 mm. Gli scarti
+del footprint (0,05 mm) rientrano nella tolleranza di foratura dichiarata (0,1 mm). Il relè
+Songle SRD-05VDC-SL-C ha lo stesso package; se si usa quello, conviene un controllo sul suo
+datasheet.
+
+Su ogni uscita di zona e su MV: varistore o TVS verso COM, contro i picchi delle bobine delle
+valvole.
+
+### 5.2 Feedback delle zone (FB0–FB3)
+
+Un LTV-814 (ingresso bidirezionale, va bene in AC) per zona, collegato tra l'uscita della zona
+(**dopo** il contatto del relè) e COM.
+
+- **Ingresso:** circa 6,8 kΩ in serie (circa 5 mA al picco). Dissipa circa 0,1 W, quindi
+  serve una resistenza da almeno 0,5 W oppure due da 3,3 kΩ in serie.
+- **Uscita:** collettore con pull-up da 10 kΩ a 3V3 e condensatore da 1 µF verso GND. La
+  costante di tempo di circa 10 ms spiana gli impulsi a 100 Hz del passaggio per lo zero.
+  Segnale **attivo basso**.
+- **Perché sull'uscita e non su un contatto ausiliario:** così si rilevano anche contatti
+  bruciati e relè che non scattano. Se la valvola è scollegata il feedback resta valido (c'è
+  tensione) ma la corrente è nulla: le due misure insieme distinguono i guasti (§7).
+
+### 5.3 Misura della corrente (GP26 / ADC0)
+
+Sensore a effetto Hall bipolare **ACS724, versione ±5 A** (circa 400 mV/A, alimentato a 5 V),
+sul ritorno COM. Misura la corrente di tutte le zone e di MV.
+
+- L'uscita va da 0,5 a 4,5 V, centrata a circa 2,5 V. I pin ADC dell'RP2350 **non tollerano
+  5 V**: serve un partitore circa ×0,66 (0,33–2,97 V) più un filtro anti-aliasing RC (taglio
+  attorno a 1 kHz).
+- Il firmware campiona per esempio 100 ms (5 periodi a 50 Hz) e calcola il valore efficace,
+  sottraendo l'offset misurato a riposo.
+- La massa analogica (partitori e filtri verso l'ADC) è una net `AGND` separata, collegata ad
+  AGND della Pico (pin 33) e unita a GND in un solo punto con un net tie (NT1).
+
+### 5.4 Protezione hardware dal corto (GP27)
+
+Comparatore a finestra con LM393 sull'uscita del sensore Hall: la corrente è alternata, quindi
+servono due soglie simmetriche attorno al centro.
+
+- **Soglie:** dal partitore sul 5 V, quindi raziometriche rispetto al sensore. Con un intervento
+  a circa 1,5 A di picco (±0,6 V) le soglie stanno attorno a 1,9 V e 3,1 V; da tarare.
+- **Uscite:** open-collector in wired-OR, con pull-up da 10 kΩ a **3V3**. Segnale `OcFault`
+  **attivo basso**, in interrupt sul fronte di discesa.
+- Interviene molto prima del polling sull'ADC. Il PTC d'ingresso resta l'ultima protezione.
+
+### 5.5 Presenza dei 24 V (GP28 / ADC2)
+
+Partitore sul DC bus (per esempio 100 kΩ / 8,2 kΩ: circa 2,6 V a 34 V), con condensatore di
+filtro e clamp verso 3V3 (BAT54S).
+
+### 5.6 RTC (I2C0)
+
+DS3231SN sulla scheda (SO-16W, ±2 ppm), indirizzo 0x68, portabatteria CR2032. Nello schema usa
+il simbolo KiCad `Timer_RTC:DS3231M`, che ha la stessa piedinatura SO-16; il valore è DS3231SN. Pull-up da 4,7 kΩ su
+GP16/GP17. La EEPROM AT24C32 dei moduli commerciali non serve: il firmware non la usa.
+
+### 5.7 Connettore del pannello frontale (J_PANEL)
+
+Connettore a 12 poli (IDC 2×6 a passo 2,54 mm con chiave) verso la scheda del pannello. Gli 11
+segnali più un secondo GND, alternato alle linee I2C.
+
+| Pin | Segnale | Pin | Segnale |
+|---|---|---|---|
+| 1 | 3V3 | 2 | GND |
+| 3 | I2C1 SDA (GP2) | 4 | I2C1 SCL (GP3) |
+| 5 | GND | 6 | LedRed (GP13) |
+| 7 | LedGreen (GP14) | 8 | LedBlue (GP15) |
+| 9 | Btn (GP18) | 10 | EncoderBtn (GP19) |
+| 11 | EncoderCCW (GP20) | 12 | EncoderCW (GP21) |
+
+Polarità imposte dal firmware (`main/src/drivers/pico/gpio.rs:99-113`):
+
+- I pulsanti (GP18, GP19) hanno il pull-up: il pulsante chiude verso **GND**.
+- I canali dell'encoder (GP20, GP21) hanno il pull-down: il comune dell'encoder va a **3V3**.
+
+I pull-up da 4,7 kΩ di I2C1 stanno sullo shield. Le resistenze in serie al LED RGB (220 Ω nello
+schema di sviluppo) vanno sulla scheda del pannello.
+
+### 5.8 Montaggio della Pico e debug
+
+- **Due strip femmina 1×20 a passo 2,54 mm**, con le file a 17,78 mm (700 mil). Gli zoccoli ZIF
+  DIP (300/600 mil) non vanno bene.
+- Il connettore SWD a 3 pin della Pico 2 W, sul lato corto, deve restare accessibile: niente
+  componenti alti né bordo della scheda in quella zona.
+- Opzionale: connettore a 3 poli per UART0 (GP0/GP1 + GND), per la console AT.
+
+### 5.9 Morsetti (passo 5,08 mm)
+
+| Morsetto | Poli |
+|---|---|
+| J_PWR | ~A, ~B (24 VAC) |
+| J_VALVES | Z1, Z2, Z3, Z4, MV, COM |
+
+## 6. Mappa dei pin
+
+Numeri di pin fisici della Pico 2 W in vista dall'alto. **In grassetto i segnali nuovi.**
+
+| Pin | GPIO | Segnale | Direzione | Note |
+|---|---|---|---|---|
+| 1 | GP0 | UART0 TX | uscita | 115200 8N1 |
+| 2 | GP1 | UART0 RX | ingresso | |
+| 4 | GP2 | I2C1 SDA | open-drain | pannello, SH1106 a 0x3C |
+| 5 | GP3 | I2C1 SCL | open-drain | |
+| 6 | GP4 | **MasterRelay (K5)** | uscita | attivo alto |
+| 7 | GP5 | libero | | |
+| 9 | GP6 | Relay0 (K1, zona 1) | uscita | attivo alto |
+| 10 | GP7 | Relay1 (K2, zona 2) | uscita | attivo alto |
+| 11 | GP8 | Relay2 (K3, zona 3) | uscita | attivo alto |
+| 12 | GP9 | Relay3 (K4, zona 4) | uscita | attivo alto |
+| 14 | GP10 | **RelayFb0** | ingresso | attivo basso |
+| 15 | GP11 | **RelayFb1** | ingresso | attivo basso |
+| 16 | GP12 | **RelayFb2** | ingresso | attivo basso |
+| 17 | GP13 | LedRed | PWM | pannello |
+| 19 | GP14 | LedGreen | PWM | pannello |
+| 20 | GP15 | LedBlue | PWM | pannello |
+| 21 | GP16 | I2C0 SDA | open-drain | DS3231 a 0x68 |
+| 22 | GP17 | I2C0 SCL | open-drain | |
+| 24 | GP18 | Btn | ingresso, pull-up | pannello |
+| 25 | GP19 | EncoderBtn | ingresso, pull-up | pannello |
+| 26 | GP20 | EncoderCCW | ingresso, pull-down | pannello |
+| 27 | GP21 | EncoderCW | ingresso, pull-down | pannello |
+| 29 | GP22 | **RelayFb3** | ingresso | attivo basso |
+| 30 | RUN | pulsante di reset | | |
+| 31 | GP26 / ADC0 | **ValveCurrent** | analogico | sensore Hall tramite partitore |
+| 32 | GP27 | **OcFault** | ingresso, interrupt | attivo basso, comparatore LM393 |
+| 33 | AGND | massa analogica | | |
+| 34 | GP28 / ADC2 | **SupplySense** | analogico | DC bus tramite partitore |
+| 36 | 3V3_OUT | rail 3V3 | | < 300 mA |
+| 39 | VSYS | ingresso 5 V | | tramite Schottky |
+| 3, 8, 13, 18, 23, 28, 38 | GND | | | |
+
+Non disponibili, perché collegati internamente al CYW43: GP23, GP24, GP25, GP29.
+Restano interni: Cyw43Led (WL_GPIO0) e InternalTemp (ADC4).
+
+## 7. Logica di errore delle zone
+
+Ogni zona ha un proprio stato di guasto. Le soglie sono configurabili; i valori di partenza
+vanno tarati sulle valvole reali.
+
+| Guasto | Condizione | Reazione |
+|---|---|---|
+| **Corto** | `OcFault` attivo, oppure corrente efficace > circa 1 A dopo lo spunto (finestra di 150–300 ms dall'accensione) | spegne la zona e K5, zona in guasto **bloccante**, si salta alla zona successiva |
+| **Circuito aperto** | zona accesa e corrente < circa 50 mA dopo lo spunto | avviso; l'irrigazione continua |
+| **Relè non chiude** | comando ON, feedback inattivo dopo l'antirimbalzo (circa 100 ms) | zona in guasto, si salta alla successiva |
+| **Relè incollato** | comando OFF, feedback ancora attivo, oppure corrente > soglia a riposo con nessuna zona accesa | **apre K5**, errore critico, irrigazione sospesa |
+| **24 V assente** | `SupplySense` sotto soglia | partenze sospese; nessuna zona in guasto |
+
+Regole:
+
+- Un guasto bloccante non si azzera da solo: serve un reset manuale (pannello, comando AT o
+  Home Assistant).
+- Il corto ha priorità sugli altri guasti: in corto la tensione sull'uscita crolla, quindi
+  anche il feedback va inattivo.
+- Il controllo del relè incollato gira anche a riposo, a intervalli regolari.
+- L'avviso di circuito aperto deve tenere conto di MV, che passa dallo stesso sensore: va
+  confrontato con la corrente misurata con solo K5 acceso.
+
+## 8. Lavoro firmware necessario
+
+- **GPIO:** aggiungere a `GpioPeripheral` e a `GPIO_CONFIGS` (`main/src/drivers/pico/gpio.rs`)
+  `MasterRelay`, `RelayFb0..3`, `OcFault` (interrupt), `ValveCurrent` (ADC0) e `SupplySense`
+  (ADC2); aumentare `GPIO_CONFIG_SIZE`.
+- **Relays:** gestire K5 insieme alla zona e leggere lo stato reale da `RelayFb*`.
+- **Misura:** campionamento ADC e calcolo del valore efficace; calibrazione dell'offset a riposo.
+- **Sprinkler:** stato di guasto per zona e regole del §7; salto della zona in guasto nella coda
+  di erogazione.
+- **Interfacce:** stato dei guasti sul LED RGB e sul display, comando AT per leggerli e
+  azzerarli, entità diagnostiche verso Home Assistant (vedi `home_assistant_integration.md`).
+- **Emulatore:** stessi segnali nella board emulata, per poter iniettare feedback, corrente e
+  `OcFault` dal control socket.
+- **Test:** test unitari della logica di guasto (dipende solo dagli ingressi, quindi è
+  testabile sull'host) e test su hardware con carico reale.
+
+## 9. Schema KiCad
+
+Il progetto è in `hardware/shield/` (`hhg-shield.kicad_pro`, KiCad 9). Lo schema è gerarchico,
+tutto in fogli A3:
+
+| Pagina | File | Contenuto |
+|---|---|---|
+| 1 | `hhg-shield.kicad_sch` | radice: i quattro fogli, il loro contenuto e le net globali di ciascuno |
+| 2 | `power.kicad_sch` | ingresso 24 VAC e protezioni, ponte, buck 5 V, OR-ing su VSYS |
+| 3 | `mcu.kicad_sch` | Pico 2 W, reset, RTC, connettori pannello e UART, fori |
+| 4 | `outputs.kicad_sch` | relè K1–K5 con driver, morsetto J2 con TVS, feedback LTV-814 |
+| 5 | `sensing.kicad_sch` | ACS724, comparatore a finestra LM393, presenza 24 V |
+
+Le net usate su più fogli hanno etichette globali; le altre sono locali al foglio e sul PCB
+compaiono come `/Foglio/NOME` (per esempio `/Outputs/Z1`). I nomi delle net seguono `GpioPeripheral` del firmware (`RELAY0..3`, `RELAY_MASTER`, `FB0..3`, `I_SENSE`,
+`OC_FAULT_N`, `SUP_SENSE`). I terminali verso le valvole sono `Z1..Z4`, `VALVE_BUS` (MV) e
+`VALVE_COM`.
+
+Lo schema è generato da `hardware/shield/scripts/gen_schematic.py`, che scrive anche la netlist
+attesa in `scripts/expected_nets.tsv`. Il generatore non sovrascrive lo schema senza `--force`:
+dopo le prime modifiche a mano in KiCad, il riferimento è lo schema e non lo script.
+
+Verifica: ERC di `kicad-cli` senza errori né warning; la netlist esportata da KiCad coincide con
+quella attesa su tutti i 331 pin, senza net con un solo pin, ed è identica pin per pin a quella
+della prima bozza su foglio unico.
+
+### PCB (piazzamento, buck tracciato a mano, sbroglio automatico)
+
+`hhg-shield.kicad_pcb` è generato da `hardware/shield/scripts/gen_pcb.py` e sbrogliato da
+`scripts/route_pcb.py` (stessa regola: niente sovrascrittura senza `--force`). Scheda 150 × 110 mm
+a 2 strati, fori M3 negli angoli.
+
+| Zona | Posizione | Contenuto |
+|---|---|---|
+| Ingresso 24 VAC | in alto a sinistra | J1, F1, F2, TVS, ponte, C bulk |
+| Buck 5 V | a sinistra, al centro | TPS54360, L1, diodo, condensatori; tracciato a mano (vedi sotto) |
+| Valvole | in alto a destra | J2 con la TVS di ogni uscita; da sinistra COM, MV, Z4, Z3, Z2, Z1 (morsetto ruotato di 180° per avere gli ingressi dei fili verso il bordo); ACS724 accanto a COM |
+| Relè | al centro | da sinistra K5, K4, K3, K2, K1, verticali: contatti NO/NC verso i morsetti, bobina e COM verso i driver |
+| Feedback | sotto i driver | optoisolatori con l'ingresso verso l'alto (24 VAC) e l'uscita verso la logica; tra driver e opto un corridoio per VALVE_COM |
+| VSYS | sotto il driver di K5 | D4 e C9, all'uscita +5 V del buck |
+| Logica | in basso | Pico orizzontale con USB sul bordo sinistro e lato SWD libero, filtri ADC vicini ai pin, RTC e batteria, comparatore, J3 pannello, J4 UART, reset |
+
+- **Classi di net** (nel `.kicad_pro`):
+  - `AC24V` (`*AC_*`, `*VALVE_*`, `*/Z?`): pista da 1 mm, isolamento di 0,5 mm;
+  - `ACsig` (ingressi degli opto, `*/FB_R?`, `*/FB_LED?`): pista da 0,3 mm, isolamento di 0,5 mm;
+  - `Power` (GND, +5V, +3V3, VDC, VSYS, BUCK_SW, AGND): pista da 0,5 mm.
+- **Piani GND** su entrambi i lati, nel buck e nella zona logica (sotto y = 64 mm; a sinistra da
+  y = 31 mm). Il lato a 24 VAC non ha rame GND, perché non è riferito a GND. Pad SMD collegati
+  pieni, pad THT con thermal. Le aree di riempimento dei due lati sono unite da via di
+  cucitura su una griglia di 5 mm.
+- **Buck** (`BUCK_TRACKS` in `gen_pcb.py`, piste bloccate):
+  - stadio di potenza sopra U1, perché SW è il pin 8 in alto a destra; compensazione,
+    RT e feedback sotto U1, lontano dal nodo SW;
+  - nodo SW corto (U1 → D3 → L1) sul lato superiore, condensatori d'ingresso accanto a VIN;
+  - ritorni GND sul lato superiore più via verso il piano inferiore, che sotto il buck è pieno;
+  - partitore del feedback collegato a C7 con una pista dedicata (misura Kelvin);
+  - il router non entra nell'area del buck: VDC, +5V e GND ne escono solo da stub bloccati.
+- **Sbroglio** (`route_pcb.py route <freerouting>`), con Freerouting 2.5.0:
+  1. prima le sole net AC, con un divieto sulla zona logica e sul buck, poi bloccate;
+  2. poi tutte le altre, con il lato inferiore 3 volte più costoso, per tenere intero il piano GND;
+  3. le net passate dentro il buck vengono ritracciate con un divieto sul buck;
+  4. infine si allargano le piste ristrette, si correggono gli isolamenti arrotondati sotto la
+     regola, si aggiungono le via di cucitura e si collegano pieni i pad con thermal incompleto.
+- **Note su Freerouting**:
+  - si usa il pacchetto Linux della release ufficiale, che include il proprio runtime: Java
+    non serve;
+  - va lanciato senza rete (`unshare -rn`), perché altrimenti invia dati di utilizzo a
+    `api.freerouting.app`;
+  - il piano GND non viene passato nel DSN e GND è tracciata come net normale; i riempimenti si
+    aggiungono dopo;
+  - Freerouting non vede alcuni collegamenti delle piste bloccate e aggiunge copie: lo script
+    toglie quelle delle net AC e ritraccia quelle che entrano nel buck;
+  - l'opzione `ignore_net_classes` non ha effetto, quindi per sbrogliare solo alcune net lo
+    script toglie dal DSN i pin delle altre. Le net AC però devono restarci, altrimenti
+    Freerouting applica ai loro pad l'isolamento di 0,2 mm invece di 0,5 mm;
+  - il risultato cambia un po' da un'esecuzione all'altra.
+- **Verifica** (2026-11-29, `kicad-cli`): ERC con 0 violazioni; DRC senza errori, 0 connessioni
+  mancanti, parità schema/PCB senza differenze, serigrafia senza sovrapposizioni. Resta solo
+  l'avviso `lib_footprint_mismatch` sulla Pico (vedi sotto).
+- **Risultato:** 241 via (134 di cucitura). Piste sul lato inferiore 978 mm contro 2630 mm della
+  prima bozza. Nessuna pista AC nella zona logica, nessuna pista di altre net dentro il buck.
+  Restano 4 tratti di segnale da 0,2 mm e, sui pin a passo 1,27 mm dell'ACS724, 6 tratti AC
+  ristretti a 0,6–0,75 mm. Il pad 23 (GND) della Pico ha il collegamento pieno al piano,
+  perché le piste vicine tagliavano i raggi del thermal.
+- **Serigrafia:** i riferimenti in conflitto sono spostati in automatico attorno al componente.
+  I riferimenti dei TVS D6–D14 stanno solo sullo strato Fab, perché sotto il morsetto c'è posto
+  solo per le etichette Z1…COM.
+- **Footprint della Pico:** l'avviso `lib_footprint_mismatch` compare anche inserendo il
+  footprint della libreria di KiCad 9.0.2 senza nessuna modifica, quindi non dipende dal
+  generatore. Da ricontrollare con «Update Footprints from Library» o con una versione più
+  recente di KiCad.
+- **Verificato col render 3D:** ingressi dei fili dei morsetti verso il bordo (prima bozza).
+
+#### Punti aperti dello sbroglio
+
+1. **Revisione a vista in KiCad:** lo sbroglio è automatico; controllare soprattutto il
+   percorso di VSYS da D4 alla Pico, le piste analogiche (I_DIV, SUP_SENSE) e il corridoio di
+   VALVE_COM.
+2. **Regole del fornitore:** piste minime da 0,2 mm e isolamento di 0,2 mm sui segnali, da
+   confrontare con le regole del fornitore scelto.
+3. **Contenitore e fori di fissaggio** (§10): se cambiano dimensioni o posizione dei fori,
+   piazzamento e sbroglio vanno rifatti (rigenerando con gli script).
+
+## 10. Punti aperti
+
+- Revisione a vista dello sbroglio (elenco in «Punti aperti dello sbroglio», §9), dopo aver
+  fissato contenitore e posizione dei fori.
+- Scelta dei componenti reali del buck (L1 33 µH con Isat adeguata, C7/C8 con derating
+  verificato) e verifica sul banco della stabilità (§4.1).
+- Scelta finale dei componenti: taglia dei PTC e del trasformatore, valori finali delle soglie.
+- Progetto della scheda del pannello (connettore 2×6 del §5.7).
+- Contenitore, dimensioni del PCB e posizione dei fori di fissaggio.
+- Verifica del bilancio del 5 V con una misura reale della Pico 2 W con WiFi attivo.
