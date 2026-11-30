@@ -51,3 +51,4 @@ build-host/cJSON
 .~lock.*
 main/hhg-flash.bin
 hardware/shield/hhg-shield-backups
+hardware/shield/~*.lck
