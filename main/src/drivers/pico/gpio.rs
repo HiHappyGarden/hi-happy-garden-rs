@@ -25,12 +25,11 @@ use alloc::str;
 use osal_rs::utils::{AsSyncStr, Error, OsalRsBool, Ptr, Result};
 
 use crate::drivers::gpio::GpioConfigs;
-use crate::drivers::pico::ffi::{GPIO_IN, GPIO_OUT, gpio_function_type, hhg_adc_init, hhg_adc_read, hhg_adc_set_temp_sensor_enabled, hhg_cyw43_arch_gpio_get, hhg_cyw43_arch_gpio_put, hhg_gpio_get, hhg_gpio_init, hhg_gpio_pull_down, hhg_gpio_pull_up, hhg_gpio_put, hhg_gpio_set_dir, hhg_gpio_set_function, hhg_gpio_set_irq_enabled, hhg_gpio_set_irq_enabled_with_callback, hhg_pwm_config_set_clkdiv, hhg_pwm_config_set_wrap, hhg_pwm_get_default_config, hhg_pwm_gpio_to_slice_num, hhg_pwm_init, hhg_pwm_set_gpio_level};
+use crate::drivers::pico::ffi::{GPIO_IN, GPIO_OUT, gpio_function_type, hhg_adc_init, hhg_adc_read, hhg_adc_set_temp_sensor_enabled, hhg_cyw43_arch_gpio_get, hhg_cyw43_arch_gpio_put, hhg_gpio_get, hhg_gpio_init, hhg_gpio_pull_down, hhg_gpio_pull_up, hhg_gpio_put, hhg_gpio_set_dir, hhg_gpio_set_function, hhg_gpio_set_irq_enabled, hhg_gpio_set_irq_enabled_with_callback, hhg_pwm_config_set_clkdiv, hhg_pwm_config_set_wrap, hhg_pwm_get_default_config, hhg_pwm_gpio_to_slice_num, hhg_pwm_init, hhg_pwm_set_gpio_level, hhg_adc_gpio_init, hhg_adc_select_input};
 use crate::drivers::gpio::{GpioFn, GpioConfig, GpioInputType, InterruptCallback, InterruptConfig, InterruptType::{self, *}, GpioType};
 use GpioPeripheral::*;
-use crate::drivers::plt::ffi::hhg_adc_select_input;
 
-pub(crate) const GPIO_CONFIG_SIZE: usize = 13;
+pub(crate) const GPIO_CONFIG_SIZE: usize = 19;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum GpioPeripheral {
@@ -44,10 +43,16 @@ pub(crate) enum GpioPeripheral {
     LedBlue,
     Cyw43Led,
     InternalTemp,
+    RelayMaster,
     Relay0,
     Relay1,
     Relay2,
     Relay3,
+    RelayFb0,
+    RelayFb1,
+    RelayFb2,
+    RelayFb3,
+    ValveCurrent,
 }
  
 impl AsSyncStr for GpioPeripheral {
@@ -63,10 +68,16 @@ impl AsSyncStr for GpioPeripheral {
             LedBlue => "LedBlue",
             Cyw43Led => "Cyw43Led",
             InternalTemp => "InternalTemp",
+            RelayMaster => "RelayMaster",
             Relay0 => "Relay1",
             Relay1 => "Relay2",
             Relay2 => "Relay3",
             Relay3 => "Relay4",
+            RelayFb0 => "RelayFeedBack1",
+            RelayFb1 => "RelayFeedBack2",
+            RelayFb2 => "RelayFeedBack3",
+            RelayFb3 => "RelayFeedBack4",
+            ValveCurrent => "ValveCurrent",
         }
     }
 }
@@ -86,10 +97,16 @@ impl FromStr for GpioPeripheral {
             "LedBlue" => Ok(LedBlue),
             "Cyw43Led" => Ok(Cyw43Led),
             "InternalTemp" => Ok(InternalTemp),
+            "RelayMaster" => Ok(RelayMaster),
             "Relay1" => Ok(Relay0),
             "Relay2" => Ok(Relay1),
             "Relay3" => Ok(Relay2),
             "Relay4" => Ok(Relay3),
+            "RelayFeedBack1" => Ok(RelayFb0),
+            "RelayFeedBack2" => Ok(RelayFb1),
+            "RelayFeedBack3" => Ok(RelayFb2),
+            "RelayFeedBack4" => Ok(RelayFb3),
+            "ValveCurrent" => Ok(ValveCurrent),
             _ => Err(Error::NotFound)
         }
     }
@@ -106,10 +123,16 @@ pub(crate) static mut GPIO_CONFIGS: GpioConfigs<'static, GPIO_CONFIG_SIZE> = Gpi
         Some(GpioConfig::new(&LedBlue, GpioType::OutputPWM(None, 15, 0))),
         Some(GpioConfig::new(&Cyw43Led, GpioType::Output(None, 0, 0))),
         Some(GpioConfig::new(&InternalTemp, GpioType::InputAnalog(None, 0, 4, 0))),
+        Some(GpioConfig::new(&RelayMaster, GpioType::Output(None, 4, 0))),
         Some(GpioConfig::new(&Relay0, GpioType::Output(None, 6, 0))),
         Some(GpioConfig::new(&Relay1, GpioType::Output(None, 7, 0))),
         Some(GpioConfig::new(&Relay2, GpioType::Output(None, 8, 0))),
         Some(GpioConfig::new(&Relay3, GpioType::Output(None, 9, 0))),
+        Some(GpioConfig::new(&RelayFb0, GpioType::Input(None, 10, GpioInputType::NoPull, 0))),
+        Some(GpioConfig::new(&RelayFb1, GpioType::Input(None, 11, GpioInputType::NoPull, 0))),
+        Some(GpioConfig::new(&RelayFb2, GpioType::Input(None, 12, GpioInputType::NoPull, 0))),
+        Some(GpioConfig::new(&RelayFb3, GpioType::Input(None, 22, GpioInputType::NoPull, 0))),
+        Some(GpioConfig::new(&ValveCurrent, GpioType::InputAnalog(None, 26, 0, 0))),
 ]);
 
 
@@ -157,13 +180,15 @@ fn input(_: &GpioConfig, _: Option<Ptr>, pin: u32, input_type: GpioInputType, de
     Ok(())
 }
 
-fn input_analog(config: &GpioConfig, _base: Option<Ptr>, _pin: u32, channel: u32, _rank: u32) -> Result<()> {
+fn input_analog(config: &GpioConfig, _base: Option<Ptr>, pin: u32, _channel: u32, _rank: u32) -> Result<()> {
     if config.get_name() == InternalTemp.as_str() {
-        unsafe {
-            hhg_adc_select_input(channel);
-        }
+        return Ok(());
     }
-    Ok(())
+    if unsafe { hhg_adc_gpio_init(pin) } { 
+        Ok(()) 
+    } else { 
+        Err(Error::InvalidType) 
+    }
 }
 
 fn output(config: &GpioConfig, _: Option<Ptr>, pin: u32, default_value: u32) -> Result<()> {
@@ -205,15 +230,14 @@ fn output_pwm(config: &GpioConfig, ptr: Option<Ptr>, pin: u32, default_value: u3
 }
 
 fn read(config: &GpioConfig, _: Option<Ptr>, input: u32) -> Result<u32> {
-    if config.get_name() == InternalTemp.as_str() {
-
-        unsafe { hhg_adc_select_input(input) };
-        Ok(unsafe {hhg_adc_read() as u32})
-
-    } else if config.get_name() == Cyw43Led.as_str() {
-        Ok(unsafe { if hhg_cyw43_arch_gpio_get(input) { 1 } else { 0 } })
-    } else {
-        Ok(unsafe {hhg_gpio_get(input)} as u32)
+    match config.get_io_type() {
+        GpioType::InputAnalog(..) => unsafe {
+            hhg_adc_select_input(input);
+            Ok(hhg_adc_read() as u32)
+        },
+        _ if config.get_name() == Cyw43Led.as_str() =>
+            Ok(unsafe { hhg_cyw43_arch_gpio_get(input) } as u32),
+        _ => Ok(unsafe { hhg_gpio_get(input) } as u32),
     }
 }
 

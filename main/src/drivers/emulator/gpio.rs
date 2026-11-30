@@ -247,6 +247,8 @@ pub(in crate::drivers) unsafe fn hhg_gpio_set_irq_enabled(gpio: u32, events: u32
     });
 }
 
+pub(in crate::drivers) unsafe fn hhg_adc_gpio_init(_gpio: c_uint) -> bool { true }
+
 pub(in crate::drivers) unsafe fn hhg_adc_init() {}
 
 pub(in crate::drivers) unsafe fn hhg_adc_set_temp_sensor_enabled(_enable: bool) {}

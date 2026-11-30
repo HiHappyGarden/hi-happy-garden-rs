@@ -356,6 +356,7 @@ unsafe extern "C" {
     pub(in crate::drivers) fn hhg_uart_read(dst: *mut u8, len: usize) -> usize;
     pub(in crate::drivers) fn hhg_uart_putc(c: u8);
 
+    pub(in crate::drivers) fn hhg_adc_gpio_init(gpio: c_uint) -> bool;
     pub(in crate::drivers) fn hhg_adc_init();
     pub(in crate::drivers) fn hhg_adc_set_temp_sensor_enabled(enable: bool);
     pub(in crate::drivers) fn hhg_adc_select_input(input: c_uint);

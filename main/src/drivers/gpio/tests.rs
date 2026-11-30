@@ -57,6 +57,24 @@ fn test_adc_range() -> Result<()> {
     Ok(())
 }
 
+fn test_valve_current_adc() -> Result<()> {
+    let gpio = Gpio::shared();
+    for _ in 0..10 {
+        // No current sense on the board yet: GP26 floats, so only the 12-bit
+        // range is checked, not a value
+        let raw = gpio.read(&GpioPeripheral::ValveCurrent)?;
+        test_assert!(raw < 4_096, "ValveCurrent out of 12-bit range: {raw}");
+        log_debug!(TAG, "ValveCurrent raw: {raw}");
+
+        // Channel 0 must not stay selected for the next InternalTemp read
+        let temp = gpio.read(&GpioPeripheral::InternalTemp)?;
+        test_assert!(temp > 0 && temp < 4_096, "InternalTemp after ValveCurrent: {temp}");
+    }
+    // Analog input: writes are refused
+    test_assert_eq!(gpio.write(&GpioPeripheral::ValveCurrent, 1), OsalRsBool::False);
+    Ok(())
+}
+
 fn test_temperature() -> Result<()> {
     let temperature = hardware().get_temperature();
     log_debug!(TAG, "chip temperature: {temperature:.1} C");
@@ -107,6 +125,7 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
     run_tests!(TAG, stats;
         test_buttons_idle,
         test_adc_range,
+        test_valve_current_adc,
         test_temperature_conversion,
         test_temperature,
         test_wrong_io_type,

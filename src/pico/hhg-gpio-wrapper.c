@@ -125,11 +125,15 @@ void hhd_irq_set_enabled(uint num, bool enabled) {
 }
 
 void hhg_gpio_set_irq_enabled(uint gpio, uint32_t events, bool enabled) {
-    adc_init();
-    adc_set_temp_sensor_enabled(true);
-    adc_select_input(4);
-
     gpio_set_irq_enabled(gpio, events, enabled);
+}
+
+bool hhg_adc_gpio_init(uint gpio) {
+    if (gpio < ADC_BASE_PIN || gpio >= ADC_BASE_PIN + NUM_ADC_CHANNELS - 1) {
+        return false;   // l'ultimo canale è il sensore di temperatura, non un pin
+    }
+    adc_gpio_init(gpio);
+    return true;
 }
 
 void hhg_adc_init() {
