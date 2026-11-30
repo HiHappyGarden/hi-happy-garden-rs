@@ -61,14 +61,18 @@ const MAX_ENCODER_STEPS: u32 = 100;
 pub(super) const HELP: &str = "\
 commands:
   help                         this text
-  status                       relays, RGB LED, CYW43 LED, WiFi
+  status                       relays, feedback, RGB LED, CYW43 LED, valve current, WiFi
   display                      the screen, drawn with half blocks
   display pbm <file>           the screen saved as a PBM image
   btn click|press|release|long front panel button
   enc cw|ccw [steps]           turn the encoder, 1 step by default
   enc click|press|release|long encoder push button
   wifi up|down                 access point in or out of range
-  gpio <pin> high|low|float    drive an input pin by hand";
+  gpio <pin> high|low|float    drive an input pin by hand
+  adc <pin> <0-4095>|float     put a voltage on an ADC pin (26-29)
+  fb <zone> live|dead|float    force a zone feedback (1-4): welded or open contact,
+                               float follows the relays again
+  valve <0-4095>|float         valve current sense reading (adc on GPIO 26)";
 
 /// Starts serving the control channel on the Unix socket at `path`.
 ///
@@ -160,6 +164,38 @@ pub(super) fn execute(line: &str) -> Result<String, String> {
             drive_input(pin, level);
             Ok("OK".to_string())
         }
+        ("adc", [pin, value]) => {
+            let pin = pin.parse::<u32>().map_err(|_| format!("bad pin: {pin}"))?;
+            let raw = match *value {
+                "float" => None,
+                raw => match raw.parse::<u16>() {
+                    Ok(raw) if raw <= gpio::ADC_MAX => Some(raw),
+                    _ => return Err(format!("bad ADC value: {raw} (0-{})", gpio::ADC_MAX)),
+                },
+            };
+            if !gpio::drive_adc(pin, raw) {
+                return Err(format!("GPIO {pin} has no ADC input"));
+            }
+            Ok("OK".to_string())
+        }
+        ("fb", [zone, state]) => {
+            let pin = zone
+                .parse::<usize>()
+                .ok()
+                .and_then(|zone| zone.checked_sub(1))
+                .and_then(|zone| board::RELAY_FEEDBACK.get(zone))
+                .ok_or_else(|| format!("bad zone: {zone} (1-{})", board::RELAY_FEEDBACK.len()))?;
+            // Active low: a live zone pulls its feedback down
+            let level = match *state {
+                "live" => Some(false),
+                "dead" => Some(true),
+                "float" => None,
+                other => return Err(format!("bad feedback state: {other} (live|dead|float)")),
+            };
+            drive_input(*pin, level);
+            Ok("OK".to_string())
+        }
+        ("valve", [value]) => execute(&format!("adc {} {value}", board::VALVE_CURRENT)),
         _ => Err(format!("unknown command: {line} (try help)")),
     }
 }
@@ -221,6 +257,16 @@ fn status() -> String {
         .collect::<alloc::vec::Vec<_>>()
         .join(" ");
     let _ = writeln!(out, "relays     {relays}");
+    let _ = writeln!(out, "master     {}", if gpio::output_level(board::RELAY_MASTER) == Some(true) { "ON" } else { "off" });
+
+    let feedback = board::RELAY_FEEDBACK
+        .iter()
+        .enumerate()
+        // Active low: a low feedback is a live zone output
+        .map(|(zone, &pin)| format!("{}:{}", zone + 1, if gpio::level(pin) { "off" } else { "LIVE" }))
+        .collect::<alloc::vec::Vec<_>>()
+        .join(" ");
+    let _ = writeln!(out, "feedback   {feedback}");
 
     let _ = writeln!(
         out,
@@ -230,6 +276,7 @@ fn status() -> String {
         gpio::pwm_level(board::LED_BLUE)
     );
     let _ = writeln!(out, "cyw43 led  {}", if gpio::wl_gpio(board::CYW43_LED) { "ON" } else { "off" });
+    let _ = writeln!(out, "valve adc  {} (raw, 0-{})", gpio::adc_level(board::VALVE_CURRENT).unwrap_or(0), gpio::ADC_MAX);
     let _ = writeln!(out, "wifi       {}", cyw43::describe());
     let _ = write!(out, "display    {} lit pixels", sh1106::lit_pixels());
     out

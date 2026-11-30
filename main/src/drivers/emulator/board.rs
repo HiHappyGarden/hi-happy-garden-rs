@@ -46,5 +46,15 @@ pub(super) const LED_BLUE: u32 = 15;
 /// Valve relays, in zone order
 pub(super) const RELAYS: [u32; 4] = [6, 7, 8, 9];
 
+/// Master relay: feeds the valve bus of the zone relays and the master valve
+pub(super) const RELAY_MASTER: u32 = 4;
+
+/// Zone output feedback (LTV-814, external 10k pull-up), in zone order:
+/// low while the zone output is live
+pub(super) const RELAY_FEEDBACK: [u32; 4] = [10, 11, 12, 22];
+
+/// Valve current sense, ADC0
+pub(super) const VALVE_CURRENT: u32 = 26;
+
 /// The LED on the CYW43 radio: WL_GPIO0, not an RP2350 pin
 pub(super) const CYW43_LED: u32 = 0;

@@ -92,10 +92,84 @@ fn test_output_pin_map() -> Result<()> {
         test_assert_eq!(level, 255, "{peripheral:?} not on GPIO {pin}");
     }
 
+    test_assert_eq!(gpio_driver.write(&GpioPeripheral::RelayMaster, 1), OsalRsBool::True);
+    let master = gpio::output_level(board::RELAY_MASTER);
+    gpio_driver.write(&GpioPeripheral::RelayMaster, 0);
+    test_assert_eq!(master, Some(true), "RelayMaster not on GPIO {}", board::RELAY_MASTER);
+    test_assert_eq!(gpio::output_level(board::RELAY_MASTER), Some(false));
+
     test_assert_eq!(gpio_driver.write(&GpioPeripheral::Cyw43Led, 1), OsalRsBool::True);
     let led = gpio::wl_gpio(board::CYW43_LED);
     gpio_driver.write(&GpioPeripheral::Cyw43Led, 0);
     test_assert!(led, "Cyw43Led not on WL_GPIO{}", board::CYW43_LED);
+    Ok(())
+}
+
+fn test_relay_feedback() -> Result<()> {
+    let gpio_driver = Gpio::shared();
+    let relays = Relays::shared();
+    let zones = [GpioPeripheral::Relay0, GpioPeripheral::Relay1, GpioPeripheral::Relay2, GpioPeripheral::Relay3];
+    let feedbacks = [GpioPeripheral::RelayFb0, GpioPeripheral::RelayFb1, GpioPeripheral::RelayFb2, GpioPeripheral::RelayFb3];
+    let read_all = || -> Result<[u32; 4]> {
+        let mut levels = [0; 4];
+        for (level, feedback) in levels.iter_mut().zip(&feedbacks) {
+            *level = gpio_driver.read(feedback)?;
+        }
+        Ok(levels)
+    };
+
+    // Everything open: every feedback rests high on its pull-up
+    test_assert_eq!(read_all()?, [1, 1, 1, 1]);
+
+    for (zone, (&relay, pin)) in zones.iter().zip(board::RELAY_FEEDBACK).enumerate() {
+        // Zone relay alone: the valve bus is not fed, the output stays dead
+        relays.set_relay_state(relay, true);
+        let without_master = read_all()?;
+
+        gpio_driver.write(&GpioPeripheral::RelayMaster, 1);
+        let live = read_all()?;
+        gpio_driver.write(&GpioPeripheral::RelayMaster, 0);
+        relays.set_relay_state(relay, false);
+
+        let mut expected = [1; 4];
+        test_assert_eq!(without_master, expected, "zone {} live without master", zone + 1);
+        expected[zone] = 0;
+        test_assert_eq!(live, expected, "{relay:?} feedback not on GPIO {pin}");
+    }
+
+    // Master alone feeds no zone
+    gpio_driver.write(&GpioPeripheral::RelayMaster, 1);
+    let master_only = read_all()?;
+    gpio_driver.write(&GpioPeripheral::RelayMaster, 0);
+    test_assert_eq!(master_only, [1, 1, 1, 1]);
+
+    // A welded contact is a feedback driven low with the relays open
+    gpio::drive_input(board::RELAY_FEEDBACK[0], Some(false));
+    let welded = gpio_driver.read(&GpioPeripheral::RelayFb0)?;
+    gpio::drive_input(board::RELAY_FEEDBACK[0], None);
+    test_assert_eq!(welded, 0);
+    test_assert_eq!(gpio_driver.read(&GpioPeripheral::RelayFb0)?, 1);
+    Ok(())
+}
+
+fn test_adc_pin_map() -> Result<()> {
+    let gpio_driver = Gpio::shared();
+
+    test_assert!(gpio::drive_adc(board::VALVE_CURRENT, Some(1_234)));
+    let driven = gpio_driver.read(&GpioPeripheral::ValveCurrent)?;
+    // The temperature channel is selected again on its own read
+    let temp = gpio_driver.read(&GpioPeripheral::InternalTemp)?;
+    gpio::drive_adc(board::VALVE_CURRENT, None);
+    test_assert_eq!(driven, 1_234, "ValveCurrent not on ADC GPIO {}", board::VALVE_CURRENT);
+    test_assert_eq!(temp, 876, "InternalTemp read the valve channel");
+    test_assert_eq!(gpio_driver.read(&GpioPeripheral::ValveCurrent)?, 2_048, "ValveCurrent not floating");
+
+    // Out of full scale is clamped, pins without ADC refused
+    test_assert!(gpio::drive_adc(board::VALVE_CURRENT, Some(u16::MAX)));
+    let clamped = gpio_driver.read(&GpioPeripheral::ValveCurrent)?;
+    gpio::drive_adc(board::VALVE_CURRENT, None);
+    test_assert_eq!(clamped, 4_095);
+    test_assert!(!gpio::drive_adc(board::BTN, Some(0)));
     Ok(())
 }
 
@@ -117,8 +191,26 @@ fn test_control_commands() -> Result<()> {
     ok("enc ccw")?;
 
     test_assert!(ok("status")?.contains("relays     1:off 2:off 3:off 4:off"));
+    test_assert!(ok("status")?.contains("master     off"));
+    test_assert!(ok("status")?.contains("feedback   1:off 2:off 3:off 4:off"));
 
-    for bad in ["", "nope", "btn twist", "enc cw 0", "enc cw 1000", "gpio x high"] {
+    ok("adc 26 300")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::ValveCurrent)?, 300);
+    test_assert!(ok("status")?.contains("valve adc  300"));
+    ok("adc 26 float")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::ValveCurrent)?, 2_048);
+    ok("valve 700")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::ValveCurrent)?, 700);
+    ok("valve float")?;
+
+    ok("fb 4 live")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::RelayFb3)?, 0);
+    test_assert!(ok("status")?.contains("feedback   1:off 2:off 3:off 4:LIVE"));
+    ok("fb 4 float")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::RelayFb3)?, 1);
+
+    for bad in ["", "nope", "btn twist", "enc cw 0", "enc cw 1000", "gpio x high", "adc 18 100", "adc 26 4096", "adc 26 x",
+                "fb 0 live", "fb 5 live", "fb 1 on", "valve 5000"] {
         test_assert!(control::execute(bad).is_err(), "{bad:?} accepted");
     }
     Ok(())
@@ -231,6 +323,8 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
     run_tests!(TAG, stats;
         test_input_pin_map,
         test_output_pin_map,
+        test_relay_feedback,
+        test_adc_pin_map,
         test_control_commands,
         test_display_render,
         test_network_offline,
