@@ -135,6 +135,8 @@ static PINS: Mutex<[Pin; GPIO_COUNT]> = Mutex::new({
         pins[board::RELAY_FEEDBACK[i] as usize].wired = Some(true);
         i += 1;
     }
+    // No short at power up: the comparator output rests on its pull-up
+    pins[board::OC_FAULT as usize].wired = Some(true);
     pins
 });
 

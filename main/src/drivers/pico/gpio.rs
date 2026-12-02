@@ -29,7 +29,7 @@ use crate::drivers::pico::ffi::{GPIO_IN, GPIO_OUT, gpio_function_type, hhg_adc_i
 use crate::drivers::gpio::{GpioFn, GpioConfig, GpioInputType, InterruptCallback, InterruptConfig, InterruptType::{self, *}, GpioType};
 use GpioPeripheral::*;
 
-pub(crate) const GPIO_CONFIG_SIZE: usize = 19;
+pub(crate) const GPIO_CONFIG_SIZE: usize = 21;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum GpioPeripheral {
@@ -53,6 +53,8 @@ pub(crate) enum GpioPeripheral {
     RelayFb2,
     RelayFb3,
     ValveCurrent,
+    OcFault,
+    SupplySense
 }
  
 impl AsSyncStr for GpioPeripheral {
@@ -78,6 +80,8 @@ impl AsSyncStr for GpioPeripheral {
             RelayFb2 => "RelayFeedBack3",
             RelayFb3 => "RelayFeedBack4",
             ValveCurrent => "ValveCurrent",
+            OcFault => "OcFault",
+            SupplySense => "SupplySense",
         }
     }
 }
@@ -107,6 +111,8 @@ impl FromStr for GpioPeripheral {
             "RelayFeedBack3" => Ok(RelayFb2),
             "RelayFeedBack4" => Ok(RelayFb3),
             "ValveCurrent" => Ok(ValveCurrent),
+            "OcFault" => Ok(OcFault),
+            "SupplySense" => Ok(SupplySense),
             _ => Err(Error::NotFound)
         }
     }
@@ -133,6 +139,8 @@ pub(crate) static mut GPIO_CONFIGS: GpioConfigs<'static, GPIO_CONFIG_SIZE> = Gpi
         Some(GpioConfig::new(&RelayFb2, GpioType::Input(None, 12, GpioInputType::NoPull, 0))),
         Some(GpioConfig::new(&RelayFb3, GpioType::Input(None, 22, GpioInputType::NoPull, 0))),
         Some(GpioConfig::new(&ValveCurrent, GpioType::InputAnalog(None, 26, 0, 0))),
+        Some(GpioConfig::new(&OcFault, GpioType::Input(None, 27, GpioInputType::NoPull, 0))),
+        Some(GpioConfig::new(&SupplySense, GpioType::InputAnalog(None, 28, 2, 0))),
 ]);
 
 

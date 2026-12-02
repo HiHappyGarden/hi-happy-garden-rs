@@ -56,5 +56,12 @@ pub(super) const RELAY_FEEDBACK: [u32; 4] = [10, 11, 12, 22];
 /// Valve current sense, ADC0
 pub(super) const VALVE_CURRENT: u32 = 26;
 
+/// Overcurrent window comparator (LM393, open collector, external 10k
+/// pull-up): low on a short
+pub(super) const OC_FAULT: u32 = 27;
+
+/// 24 V presence, DC bus through a divider, ADC2
+pub(super) const SUPPLY_SENSE: u32 = 28;
+
 /// The LED on the CYW43 radio: WL_GPIO0, not an RP2350 pin
 pub(super) const CYW43_LED: u32 = 0;

@@ -75,6 +75,35 @@ fn test_valve_current_adc() -> Result<()> {
     Ok(())
 }
 
+fn test_supply_sense_adc() -> Result<()> {
+    let gpio = Gpio::shared();
+    for _ in 0..10 {
+        // Without the shield GP28 floats: only the 12-bit range is checked
+        let raw = gpio.read(&GpioPeripheral::SupplySense)?;
+        test_assert!(raw < 4_096, "SupplySense out of 12-bit range: {raw}");
+        log_debug!(TAG, "SupplySense raw: {raw}");
+
+        // Channel 2 must not stay selected for the next InternalTemp read
+        let temp = gpio.read(&GpioPeripheral::InternalTemp)?;
+        test_assert!(temp > 0 && temp < 4_096, "InternalTemp after SupplySense: {temp}");
+    }
+    // Analog input: writes are refused
+    test_assert_eq!(gpio.write(&GpioPeripheral::SupplySense, 1), OsalRsBool::False);
+    Ok(())
+}
+
+fn test_oc_fault_input() -> Result<()> {
+    let gpio = Gpio::shared();
+    // No internal pull: the level depends on the shield (pull-up, high at
+    // rest) and is undefined without it, so only a valid digital read is checked
+    let level = gpio.read(&GpioPeripheral::OcFault)?;
+    test_assert!(level <= 1, "OcFault not a digital level: {level}");
+    log_debug!(TAG, "OcFault level: {level}");
+    // Input: writes are refused
+    test_assert_eq!(gpio.write(&GpioPeripheral::OcFault, 0), OsalRsBool::False);
+    Ok(())
+}
+
 fn test_temperature() -> Result<()> {
     let temperature = hardware().get_temperature();
     log_debug!(TAG, "chip temperature: {temperature:.1} C");
@@ -126,6 +155,8 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_buttons_idle,
         test_adc_range,
         test_valve_current_adc,
+        test_supply_sense_adc,
+        test_oc_fault_input,
         test_temperature_conversion,
         test_temperature,
         test_wrong_io_type,

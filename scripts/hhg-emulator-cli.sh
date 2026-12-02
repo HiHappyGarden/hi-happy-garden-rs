@@ -10,8 +10,9 @@
 #
 # Client of the hhg-emulator control socket: sends one command and prints
 # the reply, keeps the screen on view, or turns the keyboard into the
-# encoder and the front panel button. Relay feedback faults and the valve
-# current reading are set with the emulator commands fb and valve.
+# encoder and the front panel button. Relay feedback faults, the valve
+# current reading and the overcurrent comparator are set with the emulator
+# commands fb, valve and oc.
 #
 # Needs socat, or an nc with Unix socket support (-U -N).
 
@@ -38,10 +39,11 @@ Commands:
   anything else       sent to the emulator as it is, \"help\" lists the commands
 
 Examples:
-  status              relays, master, zone feedback, LEDs, valve current, WiFi
+  status              relays, master, zone feedback, LEDs, valve current, overcurrent, WiFi
   fb 1 live           zone 1 feedback stuck live (welded contact), fb 1 float to release
   fb 2 dead           zone 2 feedback stays dead (relay not closing)
-  valve 1200          valve current sense reads 1200 (raw 12 bit ADC)"
+  valve 1200          valve current sense reads 1200 (raw 12 bit ADC)
+  oc fault            overcurrent comparator trips (short), oc clear to release"
 
 SOCKET="${XDG_RUNTIME_DIR:-/tmp}/hhg-emulator.sock"
 HOLD_MS=700

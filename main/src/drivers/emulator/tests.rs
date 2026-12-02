@@ -25,6 +25,7 @@
 //! Run after the driver tests, on the board `Hardware::init` brought up.
 
 use alloc::format;
+use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 use std::net::UdpSocket;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -34,7 +35,7 @@ use osal_rs::os::System;
 use osal_rs::utils::{Bytes, Error, OsalRsBool, Result};
 
 use super::{board, control, cyw43, gpio, sh1106};
-use crate::drivers::gpio::Gpio;
+use crate::drivers::gpio::{Gpio, InterruptType};
 use crate::drivers::network::Network;
 use crate::drivers::platform::GpioPeripheral;
 use crate::drivers::relays::Relays;
@@ -170,6 +171,53 @@ fn test_adc_pin_map() -> Result<()> {
     gpio::drive_adc(board::VALVE_CURRENT, None);
     test_assert_eq!(clamped, 4_095);
     test_assert!(!gpio::drive_adc(board::BTN, Some(0)));
+
+    // Supply sense on its own channel, apart from the valve current
+    test_assert!(gpio::drive_adc(board::SUPPLY_SENSE, Some(2_600)));
+    test_assert!(gpio::drive_adc(board::VALVE_CURRENT, Some(1_000)));
+    let supply = gpio_driver.read(&GpioPeripheral::SupplySense)?;
+    let valve = gpio_driver.read(&GpioPeripheral::ValveCurrent)?;
+    gpio::drive_adc(board::SUPPLY_SENSE, None);
+    gpio::drive_adc(board::VALVE_CURRENT, None);
+    test_assert_eq!(supply, 2_600, "SupplySense not on ADC GPIO {}", board::SUPPLY_SENSE);
+    test_assert_eq!(valve, 1_000, "ValveCurrent read the supply channel");
+    test_assert_eq!(gpio_driver.read(&GpioPeripheral::SupplySense)?, 2_048, "SupplySense not floating");
+    Ok(())
+}
+
+static OC_FAULT_IRQS: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn oc_fault_isr() {
+    OC_FAULT_IRQS.fetch_add(1, Ordering::Relaxed);
+}
+
+fn test_oc_fault() -> Result<()> {
+    let mut gpio_driver = Gpio::shared();
+
+    // External pull-up: no short reads high
+    test_assert_eq!(gpio_driver.read(&GpioPeripheral::OcFault)?, 1, "OcFault active at rest");
+
+    OC_FAULT_IRQS.store(0, Ordering::Relaxed);
+    test_assert_eq!(gpio_driver.set_interrupt(&GpioPeripheral::OcFault, InterruptType::FallingEdge, true, oc_fault_isr), OsalRsBool::True);
+
+    // A short pulls the comparator output low: one falling edge, one interrupt
+    gpio::drive_input(board::OC_FAULT, Some(false));
+    let fault = gpio_driver.read(&GpioPeripheral::OcFault)?;
+    let on_fault = OC_FAULT_IRQS.load(Ordering::Relaxed);
+    gpio::drive_input(board::OC_FAULT, None);
+    let on_release = OC_FAULT_IRQS.load(Ordering::Relaxed);
+
+    gpio_driver.set_interrupt(&GpioPeripheral::OcFault, InterruptType::FallingEdge, false, oc_fault_isr);
+
+    test_assert_eq!(fault, 0, "OcFault not on GPIO {}", board::OC_FAULT);
+    test_assert_eq!(on_fault, 1, "OcFault falling edge not raised");
+    test_assert_eq!(on_release, 1, "OcFault raised on the rising edge");
+    test_assert_eq!(gpio_driver.read(&GpioPeripheral::OcFault)?, 1, "OcFault not released");
+
+    // Disabled: a new short raises nothing
+    gpio::drive_input(board::OC_FAULT, Some(false));
+    gpio::drive_input(board::OC_FAULT, None);
+    test_assert_eq!(OC_FAULT_IRQS.load(Ordering::Relaxed), 1, "OcFault raised while disabled");
     Ok(())
 }
 
@@ -209,8 +257,16 @@ fn test_control_commands() -> Result<()> {
     ok("fb 4 float")?;
     test_assert_eq!(Gpio::shared().read(&GpioPeripheral::RelayFb3)?, 1);
 
+    test_assert!(ok("status")?.contains("overcurrent off"));
+    ok("oc fault")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::OcFault)?, 0);
+    test_assert!(ok("status")?.contains("overcurrent FAULT"));
+    ok("oc clear")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::OcFault)?, 1);
+
     for bad in ["", "nope", "btn twist", "enc cw 0", "enc cw 1000", "gpio x high", "adc 18 100", "adc 26 4096", "adc 26 x",
-                "fb 0 live", "fb 5 live", "fb 1 on", "valve 5000"] {
+                "fb 0 live", "fb 5 live", "fb 1 on", "valve 5000",
+                "oc", "oc on", "oc fault 1"] {
         test_assert!(control::execute(bad).is_err(), "{bad:?} accepted");
     }
     Ok(())
@@ -325,6 +381,7 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_output_pin_map,
         test_relay_feedback,
         test_adc_pin_map,
+        test_oc_fault,
         test_control_commands,
         test_display_render,
         test_network_offline,
