@@ -362,4 +362,5 @@ pub(in crate::apps) fn run_all_tests(stats: &mut TestStats) {
     );
     super::zone_detail::tests::run_all_tests(stats);
     super::login::tests::run_all_tests(stats);
+    super::wizard::tests::run_all_tests(stats);
 }

@@ -142,12 +142,17 @@ impl Initializable for Hardware {
         set_hardware_error!(rtc.init(), HardwareErrorFlag::Rtc);
         
         if rtc.is_to_synch() {
-            let timestamp = rtc.get_rtc_timestamp()?;
-
-            let now = DateTime::from_timestamp(timestamp)?;
-            log_info!(APP_TAG, "Sync RTC with POWMAN ({})", now);
-
-            set_hardware_error!(rtc.set_timestamp(timestamp as u64), HardwareErrorFlag::Rtc);
+            // A failure here flags the RTC and goes on: the rest of the board
+            // (display, filesystem) must come up anyway
+            match rtc.get_rtc_timestamp() {
+                Ok(timestamp) => {
+                    if let Ok(now) = DateTime::from_timestamp(timestamp) {
+                        log_info!(APP_TAG, "Sync RTC with POWMAN ({})", now);
+                    }
+                    set_hardware_error!(rtc.set_timestamp(timestamp as u64), HardwareErrorFlag::Rtc);
+                }
+                Err(e) => set_hardware_error!(Err::<(), _>(e), HardwareErrorFlag::Rtc),
+            }
         } else {
             log_info!(APP_TAG, "RTC is not ready to synch, skipping POWMAN synchronization");
         }

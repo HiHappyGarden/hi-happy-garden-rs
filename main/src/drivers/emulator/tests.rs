@@ -34,11 +34,15 @@ use osal_rs::log_debug;
 use osal_rs::os::System;
 use osal_rs::utils::{Bytes, Error, OsalRsBool, Result};
 
-use super::{board, control, cyw43, gpio, sh1106};
+use super::{board, control, cyw43, ds3231, gpio, i2c, sh1106};
 use crate::drivers::gpio::{Gpio, InterruptType};
 use crate::drivers::network::Network;
 use crate::drivers::platform::GpioPeripheral;
 use crate::drivers::relays::Relays;
+use crate::drivers::i2c::I2C;
+use crate::drivers::platform::{I2C0_INSTANCE, I2C_BAUDRATE};
+use crate::drivers::rtc::RTC;
+use crate::traits::state::Initializable;
 use crate::tests::{TestStats, hardware, run_tests, test_assert, test_assert_eq};
 use crate::traits::lcd_display::{LCDDisplayFn, LCDWriteMode};
 use crate::traits::relays::Relays as RelaysFn;
@@ -385,6 +389,27 @@ fn test_network_ntp() -> Result<()> {
     ret
 }
 
+/// A missing or dead DS3231 is not a clock to copy into POWMAN: the boot
+/// flags the RTC and goes on instead of aborting on the failed read.
+fn test_rtc_missing() -> Result<()> {
+    let mut i2c = I2C::<{I2C0_INSTANCE}, {I2C_BAUDRATE}>::new();
+    i2c.init()?;
+    let mut rtc = RTC::shared();
+    rtc.set_i2c(i2c);
+    rtc.init()?;
+
+    test_assert!(rtc.is_to_synch(), "DS3231 model not readable before unplugging it");
+    i2c::with_detached(0, ds3231::Ds3231::I2C_ADDRESS, || {
+        test_assert!(rtc.get_rtc_timestamp().is_err(), "read from an unplugged DS3231");
+        test_assert!(!rtc.is_to_synch(), "unplugged DS3231 taken as a clock to sync");
+        // POWMAN keeps running on its own
+        test_assert!(rtc.get_timestamp()? > RTC::MINIMUM_DATE as u64);
+        Ok(())
+    })?;
+    test_assert!(rtc.is_to_synch(), "DS3231 model not plugged back");
+    Ok(())
+}
+
 pub(crate) fn run_all_tests(stats: &mut TestStats) {
     run_tests!(TAG, stats;
         test_input_pin_map,
@@ -392,6 +417,7 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_relay_feedback,
         test_adc_pin_map,
         test_oc_fault,
+        test_rtc_missing,
         test_control_commands,
         test_display_render,
         test_network_offline,

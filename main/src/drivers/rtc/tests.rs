@@ -57,7 +57,8 @@ fn test_without_i2c() -> Result<()> {
     test_assert!(matches!(RTCFn::get_timestamp(&rtc), Err(Error::NullPtr)));
     test_assert!(matches!(rtc.get_rtc_timestamp(), Err(Error::NullPtr)));
     test_assert!(matches!(RTCFn::set_timestamp(&rtc, 0), Err(Error::NullPtr)));
-    test_assert!(rtc.is_to_synch());
+    // Nothing to read: POWMAN must not be synced from it
+    test_assert!(!rtc.is_to_synch());
     Ok(())
 }
 

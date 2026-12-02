@@ -199,6 +199,19 @@ fn test_write_error() -> Result<()> {
     Ok(())
 }
 
+/// Trailing zero bytes could not be told apart from the AES zero padding
+/// stripped on read: they are refused instead of being lost.
+fn test_trailing_zero_refused() -> Result<()> {
+    let name = path("trailing_zero.bin");
+    test_assert!(matches!(write_file(&name, &[1, 2, 0, 0], false), Err(Error::InvalidType)), "trailing zeros accepted");
+    test_assert!(matches!(write_file(&name, &[0], false), Err(Error::InvalidType)), "single zero accepted");
+
+    // Zeros inside the data are fine
+    write_file(&name, &[1, 0, 0, 2], false)?;
+    test_assert_eq!(read_file(&name, false)?, [1, 0, 0, 2]);
+    Ok(())
+}
+
 fn test_closed_file() -> Result<()> {
     let name = path("closed.txt");
     let mut file = Filesystem::open_with_as_sync_str(&name, WRONLY | CREAT | TRUNC)?;
@@ -285,6 +298,7 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_seek_tell_size,
         test_read_error,
         test_write_error,
+        test_trailing_zero_refused,
         test_closed_file,
         test_rename_remove,
         test_ls,

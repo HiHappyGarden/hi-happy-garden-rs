@@ -142,21 +142,11 @@ impl RTC {
         (RTC_FN.get_rtc_timestamp)(&self.0.as_ref().unwrap())
     }
 
+    /// True when the DS3231 holds a valid time to copy into POWMAN: never
+    /// without an I2C bus or when the DS3231 cannot be read (absent, bus
+    /// error), so a dead RTC does not stop the boot.
     pub fn is_to_synch(&self) -> bool {
-        if self.0.is_none() {
-            return true; // if we don't have an I2C instance, we assume we need to sync
-        }
-
-        let ret = self.get_rtc_timestamp();
-        if ret.is_err() {
-            return true; // if we can't read the RTC timestamp, we assume we need to sync
-        }
-
-        if ret.unwrap() > Self::MINIMUM_DATE {
-            true
-        } else {
-            false
-        }
+        matches!(self.get_rtc_timestamp(), Ok(timestamp) if timestamp > Self::MINIMUM_DATE)
     }
 
 }

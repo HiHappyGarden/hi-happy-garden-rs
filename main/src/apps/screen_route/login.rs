@@ -118,7 +118,7 @@ impl ScreenLogin {
             display_signal,
             rtc,
             &Bytes::<DISPLAY_INPUT_MAX_SIZE>::from("Login Password"),
-            ScreenParam::default(),
+            ScreenParam::Input { value: Bytes::default(), secret_mode: true },
         )? {
             Answer::Pending => Ok(Nav::Stay),
             Answer::Confirmed(_) => {

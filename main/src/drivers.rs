@@ -49,6 +49,7 @@ pub mod platform {
 pub(crate) fn run_all_tests(stats: &mut crate::tests::TestStats) {
     error::tests::run_all_tests(stats);
     date_time::tests::run_all_tests(stats);
+    network::tests::run_all_tests(stats);
     encrypt::tests::run_all_tests(stats);
     filesystem::tests::run_all_tests(stats);
     i2c::tests::run_all_tests(stats);

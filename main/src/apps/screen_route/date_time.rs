@@ -111,7 +111,7 @@ impl ScreenDateTime {
         let DateTime { year, month, mday, wday, .. } = self.date.get_value()?;
         let DateTime { hour, minute, second, .. } = self.time.get_value()?;
         let date_time = DateTime::new(year, month, wday, mday, hour, minute, second)?;
-        rtc.lock()?.set_timestamp(date_time.to_timestamp())?;
+        rtc.lock()?.set_timestamp(date_time.to_timestamp_from_locale())?;
         Ok(())
     }
 

@@ -294,6 +294,13 @@ impl File {
             return Err(Error::NullPtr);
         }
 
+        // The AES zero padding is stripped on read, so trailing zero bytes
+        // could not be told apart from it: refuse them instead of losing them
+        #[cfg(feature = "encryption")]
+        if buffer.last() == Some(&0) {
+            return Err(Error::InvalidType);
+        }
+
         let _lock = lock_mounted()?;
 
         #[cfg(feature = "encryption")]
