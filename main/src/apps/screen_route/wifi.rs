@@ -31,6 +31,9 @@ use crate::drivers::wifi::Auth;
 use crate::apps::config::config_shared;
 use crate::traits::screen::{Answer, Nav, Screen, ScreenParam, ScreenRoute, ScreenRouteCtx};
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FSMState {
     Enable,
@@ -83,10 +86,11 @@ impl ScreenWifi {
             Answer::Confirmed(param) => {
 
                 match param {
-                    ScreenParam::Check(_) => {
+                    ScreenParam::Check(true) => {
                         self.set_state(display_signal, FSMState::Ssid);
                         Ok(Nav::Stay)
                     }
+                    // WiFi off: no credentials to ask, `save` clears them
                     _ => {
                         self.save()?;
                         Ok(Nav::Pop(false))

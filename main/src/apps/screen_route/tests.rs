@@ -363,4 +363,10 @@ pub(in crate::apps) fn run_all_tests(stats: &mut TestStats) {
     super::zone_detail::tests::run_all_tests(stats);
     super::login::tests::run_all_tests(stats);
     super::wizard::tests::run_all_tests(stats);
+    super::manual::tests::run_all_tests(stats);
+    super::daylight_saving_time::tests::run_all_tests(stats);
+    super::date_time::tests::run_all_tests(stats);
+    super::user::tests::run_all_tests(stats);
+    super::wifi::tests::run_all_tests(stats);
+    super::schedule_detail::tests::run_all_tests(stats);
 }

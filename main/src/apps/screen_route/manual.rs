@@ -29,6 +29,9 @@ use crate::apps::screen_route::{StateMachine, step};
 use crate::apps::sprinkler::zone::{ZoneController, ZoneRelay};
 use crate::traits::screen::{Answer, Nav, Screen, ScreenParam, ScreenRoute, ScreenRouteCtx, ScreenSelections};
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 enum FSMState {
     Zone,
     Minutes
@@ -49,11 +52,9 @@ impl ScreenRoute for ScreenManual {
     fn renderize(&mut self, _screen_route_ctx: &mut ScreenRouteCtx<'_>) -> Result<Nav> {
 
         match self.fsm_state {
-            FSMState::Zone => self.draw_zone_state(_screen_route_ctx)?,
-            FSMState::Minutes => self.draw_minutes_state(_screen_route_ctx)?,
-        };
-
-        Ok(Nav::Stay)
+            FSMState::Zone => self.draw_zone_state(_screen_route_ctx),
+            FSMState::Minutes => self.draw_minutes_state(_screen_route_ctx),
+        }
     }
 
     fn requires_auth(&self) -> bool {
@@ -96,6 +97,11 @@ impl ScreenManual {
             ScreenParam::Selects(selects),
         )?;
 
+        // First field: cancelling leaves the screen
+        if let Answer::Cancelled = answer {
+            return Ok(Nav::Pop(false));
+        }
+
         Ok(step(self, display_signal, answer, FSMState::Minutes, FSMState::Zone))   
     }
 
@@ -122,7 +128,8 @@ impl ScreenManual {
 
             Ok(Nav::Pop(false))
         } else {
-            Ok(step(self, display_signal, answer, FSMState::Zone, FSMState::Minutes))
+            // Back on the minutes: the zone again
+            Ok(step(self, display_signal, answer, FSMState::Minutes, FSMState::Zone))
         }
     }
 }

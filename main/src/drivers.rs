@@ -57,6 +57,11 @@ pub(crate) fn run_all_tests(stats: &mut crate::tests::TestStats) {
     gpio::tests::run_all_tests(stats);
     timer::tests::run_all_tests(stats);
     relays::tests::run_all_tests(stats);
+    lcd_sh1106::tests::run_all_tests(stats);
+    button::tests::run_all_tests(stats);
+    encoder::tests::run_all_tests(stats);
+    uart::tests::run_all_tests(stats);
+    wifi::tests::run_all_tests(stats);
     #[cfg(feature = "emulator")]
     emulator::tests::run_all_tests(stats);
 }

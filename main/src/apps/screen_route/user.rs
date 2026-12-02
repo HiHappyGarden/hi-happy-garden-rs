@@ -28,6 +28,9 @@ use crate::apps::signals::display::request_redraw;
 use crate::apps::config::config_shared;
 use crate::traits::screen::{Answer, Nav, Screen, ScreenParam, ScreenRoute, ScreenRouteCtx};
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FSMState {
     Email,

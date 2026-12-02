@@ -63,6 +63,9 @@ pub struct Button {
 
 
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 extern "C" fn button_isr() {
     let Some(button_events) = EVENT_HANDLER.get() else { return };
 

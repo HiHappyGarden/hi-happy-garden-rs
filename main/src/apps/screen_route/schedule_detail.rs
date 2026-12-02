@@ -36,6 +36,9 @@ use crate::apps::display::number::Number;
 use crate::apps::display::input::Input;
 use crate::apps::display::check::Check;
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 enum FSMState {
     Description,
     Minute,

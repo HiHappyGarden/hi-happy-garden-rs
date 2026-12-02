@@ -33,6 +33,9 @@ use crate::drivers::date_time::DateTime;
 use crate::traits::rtc::RTC;
 use crate::traits::screen::{Answer, Nav, Screen, ScreenParam, ScreenRoute, ScreenRouteCtx};
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FSMState {
     Date,
