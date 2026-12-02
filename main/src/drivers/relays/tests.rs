@@ -71,7 +71,8 @@ fn test_pulse_through_hardware() -> Result<()> {
 
 fn test_reject_non_relay() -> Result<()> {
     let relays = Relays::shared();
-    for peripheral in [GpioPeripheral::LedRed, GpioPeripheral::Btn, GpioPeripheral::InternalTemp, GpioPeripheral::NoUsed] {
+    for peripheral in [GpioPeripheral::LedRed, GpioPeripheral::Btn, GpioPeripheral::InternalTemp, GpioPeripheral::NoUsed,
+                       GpioPeripheral::RelayFb0, GpioPeripheral::OcFault, GpioPeripheral::SupplySense] {
         test_assert_eq!(relays.set_relay_state(peripheral, true), OsalRsBool::False);
     }
     Ok(())

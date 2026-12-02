@@ -24,11 +24,12 @@
 //!
 //! Nobody must touch the button or the encoder while these run.
 
+use core::str::FromStr;
 use core::time::Duration;
 
 use osal_rs::log_debug;
 use osal_rs::os::System;
-use osal_rs::utils::{Error, OsalRsBool, Result};
+use osal_rs::utils::{AsSyncStr, Error, OsalRsBool, Result};
 
 use super::Gpio;
 use crate::drivers::platform::GpioPeripheral;
@@ -104,6 +105,46 @@ fn test_oc_fault_input() -> Result<()> {
     Ok(())
 }
 
+fn test_master_relay() -> Result<()> {
+    // Same pulse as the zone relays: with the shield K5 clicks
+    let gpio = Gpio::shared();
+    test_assert_eq!(gpio.write(&GpioPeripheral::RelayMaster, 1), OsalRsBool::True);
+    System::delay_with_to_tick(Duration::from_millis(300));
+    test_assert_eq!(gpio.write(&GpioPeripheral::RelayMaster, 0), OsalRsBool::True);
+    // Output: it cannot be read back
+    test_assert!(gpio.read(&GpioPeripheral::RelayMaster).is_err());
+    Ok(())
+}
+
+fn test_relay_feedback_inputs() -> Result<()> {
+    let gpio = Gpio::shared();
+    // No internal pull: high at rest with the shield (external pull-up, all
+    // relays open), undefined without it, so only a valid digital read is checked
+    for feedback in [GpioPeripheral::RelayFb0, GpioPeripheral::RelayFb1, GpioPeripheral::RelayFb2, GpioPeripheral::RelayFb3] {
+        let level = gpio.read(&feedback)?;
+        test_assert!(level <= 1, "{feedback:?} not a digital level: {level}");
+        log_debug!(TAG, "{feedback:?} level: {level}");
+        test_assert_eq!(gpio.write(&feedback, 0), OsalRsBool::False);
+    }
+    Ok(())
+}
+
+fn test_peripheral_names() -> Result<()> {
+    use GpioPeripheral::*;
+    // Every peripheral of the pin map, plus NoUsed
+    let all = [
+        NoUsed, EncoderCCW, EncoderCW, EncoderBtn, Btn, LedRed, LedGreen, LedBlue, Cyw43Led, InternalTemp,
+        RelayMaster, Relay0, Relay1, Relay2, Relay3, RelayFb0, RelayFb1, RelayFb2, RelayFb3,
+        ValveCurrent, OcFault, SupplySense,
+    ];
+    for peripheral in all {
+        let parsed = GpioPeripheral::from_str(peripheral.as_str());
+        test_assert!(matches!(parsed, Ok(p) if p == peripheral), "{peripheral:?} does not parse back from {:?}", peripheral.as_str());
+    }
+    test_assert!(GpioPeripheral::from_str("Nope").is_err());
+    Ok(())
+}
+
 fn test_temperature() -> Result<()> {
     let temperature = hardware().get_temperature();
     log_debug!(TAG, "chip temperature: {temperature:.1} C");
@@ -157,6 +198,9 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_valve_current_adc,
         test_supply_sense_adc,
         test_oc_fault_input,
+        test_master_relay,
+        test_relay_feedback_inputs,
+        test_peripheral_names,
         test_temperature_conversion,
         test_temperature,
         test_wrong_io_type,

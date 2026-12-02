@@ -80,10 +80,11 @@ scripts/hhg-emulator-cli.sh display         # the screen, drawn in the terminal
 scripts/hhg-emulator-cli.sh enc cw 3        # turn the encoder 3 steps clockwise
 scripts/hhg-emulator-cli.sh enc click       # press the encoder button
 scripts/hhg-emulator-cli.sh btn long        # long press on the front panel button
-scripts/hhg-emulator-cli.sh status          # relays, feedback, RGB LED, CYW43 LED, valve current, overcurrent, WiFi
+scripts/hhg-emulator-cli.sh status          # relays, feedback, RGB LED, CYW43 LED, valve current, supply, overcurrent, WiFi
 scripts/hhg-emulator-cli.sh fb 1 live       # zone 1 feedback stuck live (welded contact)
 scripts/hhg-emulator-cli.sh fb 1 float      # zone 1 feedback follows the relays again
 scripts/hhg-emulator-cli.sh valve 300       # valve current sense (ADC0) reads 300
+scripts/hhg-emulator-cli.sh supply 2600     # 24 V presence sense (ADC2) reads 2600, supply 0 for no 24 V
 scripts/hhg-emulator-cli.sh oc fault        # overcurrent comparator (GP27) trips, oc clear to release
 scripts/hhg-emulator-cli.sh wifi down       # take the access point away
 scripts/hhg-emulator-cli.sh monitor         # live screen, redrawn every 0.5 s

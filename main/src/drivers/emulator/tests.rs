@@ -250,6 +250,15 @@ fn test_control_commands() -> Result<()> {
     ok("valve 700")?;
     test_assert_eq!(Gpio::shared().read(&GpioPeripheral::ValveCurrent)?, 700);
     ok("valve float")?;
+    ok("adc 28 2600")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 2_600);
+    test_assert!(ok("status")?.contains("supply adc 2600"));
+    ok("adc 28 float")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 2_048);
+    ok("supply 900")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 900);
+    ok("supply float")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 2_048);
 
     ok("fb 4 live")?;
     test_assert_eq!(Gpio::shared().read(&GpioPeripheral::RelayFb3)?, 0);
@@ -266,7 +275,8 @@ fn test_control_commands() -> Result<()> {
 
     for bad in ["", "nope", "btn twist", "enc cw 0", "enc cw 1000", "gpio x high", "adc 18 100", "adc 26 4096", "adc 26 x",
                 "fb 0 live", "fb 5 live", "fb 1 on", "valve 5000",
-                "oc", "oc on", "oc fault 1"] {
+                "oc", "oc on", "oc fault 1",
+                "supply", "supply 5000", "supply x"] {
         test_assert!(control::execute(bad).is_err(), "{bad:?} accepted");
     }
     Ok(())

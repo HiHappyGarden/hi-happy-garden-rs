@@ -62,7 +62,7 @@ pub(super) const HELP: &str = "\
 commands:
   help                         this text
   status                       relays, feedback, RGB LED, CYW43 LED, valve current,
-                               overcurrent, WiFi
+                               supply, overcurrent, WiFi
   display                      the screen, drawn with half blocks
   display pbm <file>           the screen saved as a PBM image
   btn click|press|release|long front panel button
@@ -74,6 +74,7 @@ commands:
   fb <zone> live|dead|float    force a zone feedback (1-4): welded or open contact,
                                float follows the relays again
   valve <0-4095>|float         valve current sense reading (adc on GPIO 26)
+  supply <0-4095>|float        24 V presence reading (adc on GPIO 28)
   oc fault|clear               overcurrent comparator (GPIO 27): short or back to rest";
 
 /// Starts serving the control channel on the Unix socket at `path`.
@@ -198,6 +199,7 @@ pub(super) fn execute(line: &str) -> Result<String, String> {
             Ok("OK".to_string())
         }
         ("valve", [value]) => execute(&format!("adc {} {value}", board::VALVE_CURRENT)),
+        ("supply", [value]) => execute(&format!("adc {} {value}", board::SUPPLY_SENSE)),
         ("oc", [state]) => {
             // Active low: a short pulls the comparator output down, clear
             // leaves it to the pull-up
@@ -290,6 +292,7 @@ fn status() -> String {
     );
     let _ = writeln!(out, "cyw43 led  {}", if gpio::wl_gpio(board::CYW43_LED) { "ON" } else { "off" });
     let _ = writeln!(out, "valve adc  {} (raw, 0-{})", gpio::adc_level(board::VALVE_CURRENT).unwrap_or(0), gpio::ADC_MAX);
+    let _ = writeln!(out, "supply adc {} (raw, 0-{})", gpio::adc_level(board::SUPPLY_SENSE).unwrap_or(0), gpio::ADC_MAX);
     // Active low: a low comparator output is a short
     let _ = writeln!(out, "overcurrent {}", if gpio::level(board::OC_FAULT) { "off" } else { "FAULT" });
     let _ = writeln!(out, "wifi       {}", cyw43::describe());
