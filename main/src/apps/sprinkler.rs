@@ -44,8 +44,9 @@ use crate::apps::sprinkler::commons::Status;
 use crate::apps::sprinkler::schedule::{Schedule, ScheduleController, ScheduleZone};
 use crate::apps::sprinkler::zone::{Zone, ZoneController, ZoneRelay};
 use crate::drivers::date_time::DateTime;
-use crate::drivers::gpio::Gpio;
 use crate::drivers::platform::{GpioPeripheral, ThreadPriority};
+use crate::drivers::relays::Relays;
+use crate::traits::relays::Relays as _;
 use crate::traits::signal::Signal;
 use crate::traits::state::Initializable;
 
@@ -263,9 +264,10 @@ impl Sprinkler {
 
         if on {
             StatusSignal::set(flag as EventBits);
-            Gpio::shared().write(&gpio, 1);
+            Relays::shared().set_relay_state(gpio, true);
+            todo!("START Schedule");
         } else {
-            Gpio::shared().write(&gpio, 0);
+            Relays::shared().set_relay_state(gpio, false);
             StatusSignal::clear(flag as EventBits);
         }
     }

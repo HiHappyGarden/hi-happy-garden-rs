@@ -4,20 +4,17 @@ mod encoder;
 pub mod encrypt;
 pub mod error;
 pub mod filesystem;
-pub mod gpio;
+mod gpio;
 mod i2c;
 mod lcd_sh1106;
 pub mod network;
-mod relays;
+pub mod relays;
 pub mod rgb_led;
 mod rtc;
 mod uart;
 mod timer;
 pub(super) mod wifi;
 
-// The emulator runs the Pico 2 W platform layer unchanged: only the `hhg_*`
-// functions under it (the C wrappers of src/pico on the board) are swapped
-// for the host models of `emulator`
 #[cfg(any(feature = "pico", feature = "emulator"))]
 mod pico;
 
