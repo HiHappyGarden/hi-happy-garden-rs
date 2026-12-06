@@ -522,16 +522,47 @@ a 2 strati, fori M3 negli angoli.
    VALVE_COM.
 2. **Regole del fornitore:** piste minime da 0,2 mm e isolamento di 0,2 mm sui segnali, da
    confrontare con le regole del fornitore scelto.
-3. **Contenitore e fori di fissaggio** (§10): se cambiano dimensioni o posizione dei fori,
-   piazzamento e sbroglio vanno rifatti (rigenerando con gli script).
+3. **Contenitore e fori di fissaggio:** la scatola scelta (§9.1) accoglie lo shield così com'è
+   (150 × 110 mm, fori M3 a 142 × 102 mm) su un pannello interno, quindi piazzamento e sbroglio
+   non cambiano.
+
+### 9.1 Contenitore (bozza 3D)
+
+Il modello è generato da `hardware/enclosure/scripts/gen_enclosure.py` (CadQuery, da installare
+con `pip install cadquery`). Lo script scrive in `hardware/enclosure/3d/` lo STEP dell'insieme,
+uno STEP per parte e tre render con lo shield montato; con `--with-shield-step` scrive anche lo
+STEP con lo shield dentro (circa 60 MB). Stampa le distanze di controllo ed esce con errore se
+c'è un'interferenza.
+
+| Parte | Componente standard | Note |
+|---|---|---|
+| Scatola | Hammond **1554V2GY**, policarbonato RAL 7035 | 240 × 160 × 90,5 mm (base 70,5 + coperchio 20), interno 232,26 × 148,26 × 83,5 mm; IP66, UL Type 4/4X (disegno 1554V, rev. 28.02.2020) |
+| Pannello interno | Hammond **1554VPL**, acciaio zincato 16 ga | 231,47 × 146,74 × 1,63 mm, sugli inserti M3 della scatola (201,5 × 127 mm); vi si forano i 4 fori dello shield |
+| Distanziali | 4 × esagonale M3 × 10 mm F/F | lo shield sta 10 mm sopra il pannello |
+| Pulsante Btn (GP18) | ONPOW **GQ16F-10/J/S**, acciaio inox, 1NO momentaneo | foro Ø16 mm, M16×1, ghiera Ø18 mm sporgente 1,5 mm, 17,5 mm dietro il pannello, pannello fino a 6 mm; IP65, IK08 |
+| Pressacavi | M20 (valvole) e M16 (24 VAC) | nella parete inferiore, davanti a J2 e J1; fori da Ø20,5 e Ø16,5 mm da confermare sul datasheet del pressacavo |
+
+- **Orientamento:** a parete, con i pressacavi in basso. Lo shield è ruotato di 180°, così i
+  morsetti guardano i pressacavi; tra il bordo del PCB e la parete restano 25 mm per i fili.
+- **Quote di controllo:** reofori a 8 mm dal pannello; 48 mm liberi tra il componente più alto
+  (la Pico sugli zoccoli, 17,9 mm) e il coperchio, per la futura scheda del pannello fissata al
+  coperchio; il fondo del pulsante resta 33 mm sopra lo shield.
+- **Semplificazioni:** la scatola è modellata dalle quote esterne e interne del disegno, senza
+  nervature, guide per schede, alette DIN e sede della guarnizione. Valori non riportati sul
+  disegno, segnati ASSUMED nello script: spessore del fondo (4 mm) e del coperchio (3 mm),
+  altezza delle torrette M3 (6 mm, letta dalla sezione A-A), diametro delle torrette, raggio
+  degli spigoli, spessore del dado del pulsante. Per la verifica finale sostituire la scatola
+  con lo STEP ufficiale Hammond.
+- **Da fare:** fori per display, encoder e LED RGB nel coperchio, insieme alla scheda del
+  pannello (§5.7); valvola di sfiato anticondensa, utile per una scatola stagna all'esterno.
 
 ## 10. Punti aperti
 
-- Revisione a vista dello sbroglio (elenco in «Punti aperti dello sbroglio», §9), dopo aver
-  fissato contenitore e posizione dei fori.
+- Revisione a vista dello sbroglio (elenco in «Punti aperti dello sbroglio», §9).
 - Scelta dei componenti reali del buck (L1 33 µH con Isat adeguata, C7/C8 con derating
   verificato) e verifica sul banco della stabilità (§4.1).
 - Scelta finale dei componenti: taglia dei PTC e del trasformatore, valori finali delle soglie.
 - Progetto della scheda del pannello (connettore 2×6 del §5.7).
-- Contenitore, dimensioni del PCB e posizione dei fori di fissaggio.
+- Contenitore: verifica del modello (§9.1) con lo STEP ufficiale Hammond; scelta dei
+  pressacavi; fori del pannello frontale.
 - Verifica del bilancio del 5 V con una misura reale della Pico 2 W con WiFi attivo.
