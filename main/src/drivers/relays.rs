@@ -21,7 +21,10 @@
 #[cfg(feature = "tests")]
 pub(super) mod tests;
 
-use osal_rs::log_info;
+use core::time::Duration;
+
+use osal_rs::{log_error, log_info, log_warning};
+use osal_rs::os::{System};
 use osal_rs::utils::OsalRsBool;
 
 use crate::drivers::gpio::Gpio;
@@ -31,7 +34,7 @@ use crate::traits::state::Initializable;
 
 const APP_TAG: &str = "Relays";
 
-pub struct Relays (Gpio<GPIO_CONFIG_SIZE>);
+pub struct Relays(Gpio<{GPIO_CONFIG_SIZE}>);
 
 
 impl Initializable for Relays {
@@ -48,23 +51,70 @@ impl Initializable for Relays {
 
 impl RaleayFn for Relays {
     fn set_relay_state(&self, relay_index: GpioPeripheral, state: bool) -> OsalRsBool {
+        if !self.check_all_zones_are_off() {
+            log_error!(APP_TAG, "Cannot set relay state, not all zones are off");
+            return OsalRsBool::False    
+        } 
 
-        use GpioPeripheral::*;
-
-        match relay_index {
-            Relay0 | Relay1 | Relay2 | Relay3 => {
-                self.0.write(&relay_index, if state { 1 } else { 0 });
-                OsalRsBool::True
-            }
-            _ => OsalRsBool::False,
+        if state {
+            self.set_state_true(relay_index);
+        } else {
+            self.set_state_false(relay_index);
         }
 
+        return OsalRsBool::True
     }
 }
 
 impl Relays {
     #[inline]
     pub fn shared() -> Self {
-        Self (Gpio::shared())    
+        Self(Gpio::shared()) 
+    }
+
+    fn check_all_zones_are_off(&self) -> bool {
+        self.0.read(&GpioPeripheral::RelayMaster).unwrap_or(0) == 0
+        && self.0.read(&GpioPeripheral::Relay0).unwrap_or(0) == 0
+        && self.0.read(&GpioPeripheral::Relay1).unwrap_or(0) == 0
+        && self.0.read(&GpioPeripheral::Relay2).unwrap_or(0) == 0
+        && self.0.read(&GpioPeripheral::Relay3).unwrap_or(0) == 0
+    }
+
+    fn set_state_true(&self, relay_index: GpioPeripheral) -> bool{
+        if self.0.write(&GpioPeripheral::RelayMaster, 1) == OsalRsBool::False {
+            log_error!(APP_TAG, "Failed to set relay master to 1");
+            return false;
+        }
+
+        System::delay_with_to_tick(Duration::from_millis(100));
+
+        if self.0.write(&relay_index, 1) == OsalRsBool::False {
+            log_error!(APP_TAG, "Failed to set relay {:?} to 1", relay_index);
+            self.0.write(&GpioPeripheral::RelayMaster, 0);
+            return false;
+        }
+
+        System::delay_with_to_tick(Duration::from_millis(100));
+
+
+        let relay_fb = match relay_index {
+            GpioPeripheral::Relay0 => GpioPeripheral::RelayFb0,
+            GpioPeripheral::Relay1 => GpioPeripheral::RelayFb1,
+            GpioPeripheral::Relay2 => GpioPeripheral::RelayFb2,
+            GpioPeripheral::Relay3 => GpioPeripheral::RelayFb3,
+            _ => return false
+        };
+
+        if self.0.read(&relay_fb).unwrap_or(1) == 1 {
+
+            self.0.write(&GpioPeripheral::RelayMaster, 0);
+            return false;
+        }
+
+        true
+    }
+
+    fn set_state_false(&self, relay_index: GpioPeripheral) {
+        self.0.write(&relay_index, 0).unwrap_or_else(|_| ());
     }
 }
