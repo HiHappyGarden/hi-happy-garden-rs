@@ -44,6 +44,7 @@ use super::board;
 use super::cyw43;
 use super::gpio::{self, drive_input};
 use super::sh1106;
+use super::shield::{self, Fault, Load};
 
 /// Held long enough to get past the 50 ms debounce of the button drivers
 const PRESS_TIME: Duration = Duration::from_millis(100);
@@ -62,7 +63,8 @@ pub(super) const HELP: &str = "\
 commands:
   help                         this text
   status                       relays, feedback, RGB LED, CYW43 LED, valve current,
-                               supply, overcurrent, WiFi
+                               supply, overcurrent, shield faults, loads and bus, WiFi
+                               (forced marks a manual override, ! a forced feedback)
   display                      the screen, drawn with half blocks
   display pbm <file>           the screen saved as a PBM image
   btn click|press|release|long front panel button
@@ -71,11 +73,28 @@ commands:
   wifi up|down                 access point in or out of range
   gpio <pin> high|low|float    drive an input pin by hand
   adc <pin> <0-4095>|float     put a voltage on an ADC pin (26-29)
-  fb <zone> live|dead|float    force a zone feedback (1-4): welded or open contact,
-                               float follows the relays again
-  valve <0-4095>|float         valve current sense reading (adc on GPIO 26)
-  supply <0-4095>|float        24 V presence reading (adc on GPIO 28)
-  oc fault|clear               overcurrent comparator (GPIO 27): short or back to rest";
+shield model (the valves react to the relays, see hardware_shield.md §7):
+  fault <load> <kind>          inject a fault, <load> is master (K5 and MV) or a zone 1-4:
+                                 short    output shorted once fed: OcFault low, feedback
+                                          dead on every zone, current over 1 A
+                                 open     valve disconnected: feedback live, no current
+                                 noclose  relay never closes: feedback dead, no current
+                                 welded   relay never opens: live and drawing with K5 on
+                                 none     repaired
+  fault clear                  repair every load
+  load <load> <mA>             holding current of a valve (default 300, inrush 2.5x
+                               for 150 ms), 0-5000
+  supply on|off                24 V on the DC bus (3200 on GPIO 28) or none (0)
+  shield reset                 repair every load, default loads, release fb, valve,
+                               supply and oc
+manual overrides, over the shield model:
+  fb <zone> live|dead|float    force a zone feedback (1-4), float follows the shield again
+  valve <0-4095>|float         valve current sense reading (adc on GPIO 26), float
+                               gives the 50 Hz current of the loads back
+  supply <0-4095>|float        24 V presence reading (adc on GPIO 28), under 1880 the
+                               valve bus is unpowered
+  oc fault|clear               overcurrent comparator (GPIO 27): short or back to the
+                               shield";
 
 /// Starts serving the control channel on the Unix socket at `path`.
 ///
@@ -199,7 +218,43 @@ pub(super) fn execute(line: &str) -> Result<String, String> {
             Ok("OK".to_string())
         }
         ("valve", [value]) => execute(&format!("adc {} {value}", board::VALVE_CURRENT)),
+        ("supply", ["on"]) => execute(&format!("adc {} float", board::SUPPLY_SENSE)),
+        ("supply", ["off"]) => execute(&format!("adc {} 0", board::SUPPLY_SENSE)),
         ("supply", [value]) => execute(&format!("adc {} {value}", board::SUPPLY_SENSE)),
+        ("fault", ["clear"]) => {
+            shield::reset_faults();
+            gpio::rewire();
+            Ok("OK".to_string())
+        }
+        ("fault", [load, kind]) => {
+            let load = parse_load(load)?;
+            let fault = Fault::parse(kind).ok_or_else(|| format!("bad fault: {kind} (short|open|noclose|welded|none)"))?;
+            shield::set_fault(load, fault);
+            gpio::rewire();
+            Ok("OK".to_string())
+        }
+        ("load", [load, ma]) => {
+            let load = parse_load(load)?;
+            let ma = ma
+                .parse::<u32>()
+                .ok()
+                .filter(|&ma| ma <= shield::MAX_LOAD_MA)
+                .ok_or_else(|| format!("bad load: {ma} (0-{} mA)", shield::MAX_LOAD_MA))?;
+            shield::set_load(load, ma);
+            gpio::rewire();
+            Ok("OK".to_string())
+        }
+        ("shield", ["reset"]) => {
+            shield::reset();
+            for &pin in &board::RELAY_FEEDBACK {
+                drive_input(pin, None);
+            }
+            drive_input(board::OC_FAULT, None);
+            gpio::drive_adc(board::VALVE_CURRENT, None);
+            // Rewires the shield too
+            gpio::drive_adc(board::SUPPLY_SENSE, None);
+            Ok("OK".to_string())
+        }
         ("oc", [state]) => {
             // Active low: a short pulls the comparator output down, clear
             // leaves it to the pull-up
@@ -213,6 +268,11 @@ pub(super) fn execute(line: &str) -> Result<String, String> {
         }
         _ => Err(format!("unknown command: {line} (try help)")),
     }
+}
+
+/// `master` or a zone 1-4
+fn parse_load(word: &str) -> Result<Load, String> {
+    Load::parse(word).ok_or_else(|| format!("bad load: {word} (master|1-{})", shield::ZONES))
 }
 
 /// The front panel and encoder buttons are pull-up inputs, active low.
@@ -278,9 +338,12 @@ fn status() -> String {
         .iter()
         .enumerate()
         // Active low: a low feedback is a live zone output
-        .map(|(zone, &pin)| format!("{}:{}", zone + 1, if gpio::level(pin) { "off" } else { "LIVE" }))
+        .map(|(zone, &pin)| {
+            format!("{}:{}{}", zone + 1, if gpio::level(pin) { "off" } else { "LIVE" }, if gpio::input_driven(pin) { "!" } else { "" })
+        })
         .collect::<alloc::vec::Vec<_>>()
         .join(" ");
+    // ! marks a feedback forced with fb
     let _ = writeln!(out, "feedback   {feedback}");
 
     let _ = writeln!(
@@ -291,10 +354,15 @@ fn status() -> String {
         gpio::pwm_level(board::LED_BLUE)
     );
     let _ = writeln!(out, "cyw43 led  {}", if gpio::wl_gpio(board::CYW43_LED) { "ON" } else { "off" });
-    let _ = writeln!(out, "valve adc  {} (raw, 0-{})", gpio::adc_level(board::VALVE_CURRENT).unwrap_or(0), gpio::ADC_MAX);
-    let _ = writeln!(out, "supply adc {} (raw, 0-{})", gpio::adc_level(board::SUPPLY_SENSE).unwrap_or(0), gpio::ADC_MAX);
+    let _ = writeln!(out, "valve adc  {} (raw, 0-{}){}", gpio::adc_level(board::VALVE_CURRENT).unwrap_or(0), gpio::ADC_MAX,
+        if gpio::adc_driven(board::VALVE_CURRENT) { " forced" } else { "" });
+    let _ = writeln!(out, "valve rms  {} mA (shield model)", shield::current_rms_ma());
+    let _ = writeln!(out, "supply adc {} (raw, 0-{}){}", gpio::adc_level(board::SUPPLY_SENSE).unwrap_or(0), gpio::ADC_MAX,
+        if gpio::adc_driven(board::SUPPLY_SENSE) { " forced" } else { "" });
     // Active low: a low comparator output is a short
-    let _ = writeln!(out, "overcurrent {}", if gpio::level(board::OC_FAULT) { "off" } else { "FAULT" });
+    let _ = writeln!(out, "overcurrent {}{}", if gpio::level(board::OC_FAULT) { "off" } else { "FAULT" },
+        if gpio::input_driven(board::OC_FAULT) { " forced" } else { "" });
+    let _ = writeln!(out, "{}", shield::describe());
     let _ = writeln!(out, "wifi       {}", cyw43::describe());
     let _ = write!(out, "display    {} lit pixels", sh1106::lit_pixels());
     out

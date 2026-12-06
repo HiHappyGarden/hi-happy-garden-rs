@@ -124,7 +124,7 @@ impl ScreenManual {
             
             let zone = ZoneRelay::from(zone as u8);
             
-            println!("No implemented action for selected zone: {:?} minutes: {:?}", zone, value);
+            todo!("No implemented action for selected zone: {:?} minutes: {:?}", zone, value);
 
             Ok(Nav::Pop(false))
         } else {

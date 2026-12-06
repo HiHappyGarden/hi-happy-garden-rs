@@ -25,9 +25,12 @@
 //! [`drive_input`], which also raises the configured interrupts. The ADC
 //! pins read mid-scale unless a voltage is put on them with [`drive_adc`].
 //!
-//! The zone feedback inputs follow the relays as the shield wires them: a
-//! zone output is live only with its relay and the master relay both closed,
-//! and the LTV-814 then pulls its feedback low.
+//! The valve side of the shield is the [`shield`] model: on every relay
+//! output or supply change it sets the zone feedback and `OcFault` pins, and
+//! it gives the valve current reading. A zone output is live only with its
+//! relay and the master relay both closed and the 24 V present, and the
+//! LTV-814 then pulls its feedback low. The supply sense reads the nominal
+//! DC bus unless a voltage is put on it.
 
 use core::ffi::c_uint;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -36,6 +39,7 @@ use std::sync::Mutex;
 use crate::drivers::pico::ffi::gpio_function_type::{GPIO_FUNC_NULL, GPIO_FUNC_SIO};
 use crate::drivers::pico::ffi::pwm_config;
 
+use super::shield::{self, Outputs};
 use super::{board, lock};
 
 /// RP2350B pin count
@@ -110,21 +114,57 @@ impl Pin {
         }
         self.driven.or(self.wired).unwrap_or(self.pull == Pull::Up)
     }
+
+    /// The interrupt the move of the pin from `before` to `after` raises
+    fn irq(&self, before: bool, after: bool) -> Option<extern "C" fn()> {
+        let events = self.irq_events;
+        let triggered = (!before && after && events & GPIO_IRQ_EDGE_RISE != 0)
+            || (before && !after && events & GPIO_IRQ_EDGE_FALL != 0)
+            || (after && events & GPIO_IRQ_LEVEL_HIGH != 0)
+            || (!after && events & GPIO_IRQ_LEVEL_LOW != 0);
+        if triggered { self.callback } else { None }
+    }
 }
 
-/// Recomputes the zone feedback inputs from the relay outputs, after any
-/// change of an output. Feedback interrupts are not raised: the firmware
-/// polls these pins.
-fn wire_feedback(pins: &mut [Pin; GPIO_COUNT]) {
-    let closed = |pins: &[Pin; GPIO_COUNT], gpio: u32| {
+/// Recomputes the shield inputs (zone feedback, `OcFault`) from the relay
+/// outputs and the supply, after any change of either. Feedback interrupts
+/// are not raised, the firmware polls these pins; the `OcFault` one is
+/// returned, to be raised once the pins are unlocked.
+fn wire_shield(pins: &mut [Pin; GPIO_COUNT]) -> Option<extern "C" fn()> {
+    let closed = |gpio: u32| {
         let pin = &pins[gpio as usize];
         pin.output && pin.out_level
     };
-    let master = closed(pins, board::RELAY_MASTER);
-    for (&relay, &feedback) in board::RELAYS.iter().zip(&board::RELAY_FEEDBACK) {
-        // 10k pull-up to 3V3, LTV-814 to ground while the zone is live
-        pins[feedback as usize].wired = Some(!(master && closed(pins, relay)));
+    let outputs = Outputs {
+        master: closed(board::RELAY_MASTER),
+        zones: board::RELAYS.map(closed),
+    };
+    let supply = adc_level(board::SUPPLY_SENSE).unwrap_or(ADC_FLOATING);
+    let wiring = shield::update(&outputs, supply);
+
+    for (&feedback, level) in board::RELAY_FEEDBACK.iter().zip(wiring.feedback) {
+        pins[feedback as usize].wired = Some(level);
     }
+
+    let oc = &mut pins[board::OC_FAULT as usize];
+    let before = oc.level();
+    oc.wired = Some(wiring.oc);
+    oc.irq(before, oc.level())
+}
+
+/// Raises an interrupt the shield model triggered. On its own thread, as the
+/// IO_IRQ_BANK0 handler preempting the firmware: the GPIO write that closed
+/// a shorted zone still holds the driver lock the handler takes.
+fn raise(callback: Option<extern "C" fn()>) {
+    if let Some(callback) = callback {
+        let _ = std::thread::Builder::new().name("emu_gpio_irq".into()).spawn(move || callback());
+    }
+}
+
+/// Recomputes the shield inputs after a fault, a load or the supply changed.
+pub(super) fn rewire() {
+    let callback = wire_shield(&mut lock(&PINS));
+    raise(callback);
 }
 
 static PINS: Mutex<[Pin; GPIO_COUNT]> = Mutex::new({
@@ -160,11 +200,15 @@ fn with_pin<R>(gpio: u32, f: impl FnOnce(&mut Pin) -> R) -> Option<R> {
 
 /// As [`with_pin`], for changes that can move an output
 fn with_output_pin(gpio: u32, f: impl FnOnce(&mut Pin)) {
-    let mut pins = lock(&PINS);
-    if let Some(pin) = pins.get_mut(gpio as usize) {
+    let callback = {
+        let mut pins = lock(&PINS);
+        let Some(pin) = pins.get_mut(gpio as usize) else {
+            return;
+        };
         f(pin);
-        wire_feedback(&mut pins);
-    }
+        wire_shield(&mut pins)
+    };
+    raise(callback);
 }
 
 /// Drives an input pin from outside the board, as a pressed button or a
@@ -176,15 +220,7 @@ pub(crate) fn drive_input(gpio: u32, level: Option<bool>) {
     let fire = with_pin(gpio, |pin| {
         let before = pin.level();
         pin.driven = level;
-        let after = pin.level();
-
-        let events = pin.irq_events;
-        let triggered = (!before && after && events & GPIO_IRQ_EDGE_RISE != 0)
-            || (before && !after && events & GPIO_IRQ_EDGE_FALL != 0)
-            || (after && events & GPIO_IRQ_LEVEL_HIGH != 0)
-            || (!after && events & GPIO_IRQ_LEVEL_LOW != 0);
-
-        if triggered { pin.callback } else { None }
+        pin.irq(before, pin.level())
     });
 
     // Called with the lock released: the handler reads the pins back
@@ -193,20 +229,42 @@ pub(crate) fn drive_input(gpio: u32, level: Option<bool>) {
     }
 }
 
-/// Puts a voltage on an ADC pin from outside the board, as the valve current
-/// sense will; `raw` is the 12 bit reading it gives (clamped to full scale),
+/// Puts a voltage on an ADC pin from outside the board, over what the shield
+/// wires to it; `raw` is the 12 bit reading it gives (clamped to full scale),
 /// `None` leaves the pin floating. False when `gpio` has no ADC input.
 pub(crate) fn drive_adc(gpio: u32, raw: Option<u16>) -> bool {
     let Some(channel) = adc_channel(gpio) else {
         return false;
     };
     lock(&ADC_DRIVEN)[channel] = raw.map(|raw| raw.min(ADC_MAX));
+    if gpio == board::SUPPLY_SENSE {
+        rewire();
+    }
     true
 }
 
-/// Reading the ADC gives on `gpio`, `None` when the pin has no ADC input.
+/// Reading the ADC gives on `gpio`, `None` when the pin has no ADC input:
+/// the voltage put on it, or else what the shield wires to it.
 pub(super) fn adc_level(gpio: u32) -> Option<u16> {
-    adc_channel(gpio).map(|channel| lock(&ADC_DRIVEN)[channel].unwrap_or(ADC_FLOATING))
+    let channel = adc_channel(gpio)?;
+    // Released before the shield model is asked: it is locked after the ADC
+    // inputs on the relay write path
+    let driven = lock(&ADC_DRIVEN)[channel];
+    Some(driven.unwrap_or_else(|| match gpio {
+        board::VALVE_CURRENT => shield::valve_current_raw(),
+        board::SUPPLY_SENSE => shield::SUPPLY_NOMINAL,
+        _ => ADC_FLOATING,
+    }))
+}
+
+/// Whether a voltage is put on the ADC pin `gpio` from outside the board.
+pub(super) fn adc_driven(gpio: u32) -> bool {
+    adc_channel(gpio).is_some_and(|channel| lock(&ADC_DRIVEN)[channel].is_some())
+}
+
+/// Whether the input pin `gpio` is driven from outside the board.
+pub(super) fn input_driven(gpio: u32) -> bool {
+    with_pin(gpio, |pin| pin.driven.is_some()).unwrap_or(false)
 }
 
 /// Level on the pad of an output pin, `None` while the pin is an input.

@@ -34,7 +34,7 @@ use osal_rs::log_debug;
 use osal_rs::os::System;
 use osal_rs::utils::{Bytes, Error, OsalRsBool, Result};
 
-use super::{board, control, cyw43, ds3231, gpio, i2c, sh1106};
+use super::{board, control, cyw43, ds3231, gpio, i2c, sh1106, shield};
 use crate::drivers::gpio::{Gpio, InterruptType};
 use crate::drivers::network::Network;
 use crate::drivers::platform::GpioPeripheral;
@@ -111,8 +111,8 @@ fn test_output_pin_map() -> Result<()> {
 }
 
 fn test_relay_feedback() -> Result<()> {
+    // Through the GPIO driver: the wiring is under test, not the Relays logic
     let gpio_driver = Gpio::shared();
-    let relays = Relays::shared();
     let zones = [GpioPeripheral::Relay0, GpioPeripheral::Relay1, GpioPeripheral::Relay2, GpioPeripheral::Relay3];
     let feedbacks = [GpioPeripheral::RelayFb0, GpioPeripheral::RelayFb1, GpioPeripheral::RelayFb2, GpioPeripheral::RelayFb3];
     let read_all = || -> Result<[u32; 4]> {
@@ -128,13 +128,13 @@ fn test_relay_feedback() -> Result<()> {
 
     for (zone, (&relay, pin)) in zones.iter().zip(board::RELAY_FEEDBACK).enumerate() {
         // Zone relay alone: the valve bus is not fed, the output stays dead
-        relays.set_relay_state(relay, true);
+        gpio_driver.write(&relay, 1);
         let without_master = read_all()?;
 
         gpio_driver.write(&GpioPeripheral::RelayMaster, 1);
         let live = read_all()?;
         gpio_driver.write(&GpioPeripheral::RelayMaster, 0);
-        relays.set_relay_state(relay, false);
+        gpio_driver.write(&relay, 0);
 
         let mut expected = [1; 4];
         test_assert_eq!(without_master, expected, "zone {} live without master", zone + 1);
@@ -159,6 +159,10 @@ fn test_relay_feedback() -> Result<()> {
 
 fn test_adc_pin_map() -> Result<()> {
     let gpio_driver = Gpio::shared();
+    // Every load off: the valve current sense rests on its offset
+    for relay in [GpioPeripheral::RelayMaster, GpioPeripheral::Relay0, GpioPeripheral::Relay1, GpioPeripheral::Relay2, GpioPeripheral::Relay3] {
+        gpio_driver.write(&relay, 0);
+    }
 
     test_assert!(gpio::drive_adc(board::VALVE_CURRENT, Some(1_234)));
     let driven = gpio_driver.read(&GpioPeripheral::ValveCurrent)?;
@@ -167,7 +171,7 @@ fn test_adc_pin_map() -> Result<()> {
     gpio::drive_adc(board::VALVE_CURRENT, None);
     test_assert_eq!(driven, 1_234, "ValveCurrent not on ADC GPIO {}", board::VALVE_CURRENT);
     test_assert_eq!(temp, 876, "InternalTemp read the valve channel");
-    test_assert_eq!(gpio_driver.read(&GpioPeripheral::ValveCurrent)?, 2_048, "ValveCurrent not floating");
+    test_assert_eq!(gpio_driver.read(&GpioPeripheral::ValveCurrent)?, 2_048, "ValveCurrent not back on the shield offset");
 
     // Out of full scale is clamped, pins without ADC refused
     test_assert!(gpio::drive_adc(board::VALVE_CURRENT, Some(u16::MAX)));
@@ -185,7 +189,7 @@ fn test_adc_pin_map() -> Result<()> {
     gpio::drive_adc(board::VALVE_CURRENT, None);
     test_assert_eq!(supply, 2_600, "SupplySense not on ADC GPIO {}", board::SUPPLY_SENSE);
     test_assert_eq!(valve, 1_000, "ValveCurrent read the supply channel");
-    test_assert_eq!(gpio_driver.read(&GpioPeripheral::SupplySense)?, 2_048, "SupplySense not floating");
+    test_assert_eq!(gpio_driver.read(&GpioPeripheral::SupplySense)?, 3_200, "SupplySense not back on the DC bus");
     Ok(())
 }
 
@@ -258,15 +262,15 @@ fn test_control_commands() -> Result<()> {
     test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 2_600);
     test_assert!(ok("status")?.contains("supply adc 2600"));
     ok("adc 28 float")?;
-    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 2_048);
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 3_200);
     ok("supply 900")?;
     test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 900);
     ok("supply float")?;
-    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 2_048);
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 3_200);
 
     ok("fb 4 live")?;
     test_assert_eq!(Gpio::shared().read(&GpioPeripheral::RelayFb3)?, 0);
-    test_assert!(ok("status")?.contains("feedback   1:off 2:off 3:off 4:LIVE"));
+    test_assert!(ok("status")?.contains("feedback   1:off 2:off 3:off 4:LIVE!"));
     ok("fb 4 float")?;
     test_assert_eq!(Gpio::shared().read(&GpioPeripheral::RelayFb3)?, 1);
 
@@ -277,13 +281,279 @@ fn test_control_commands() -> Result<()> {
     ok("oc clear")?;
     test_assert_eq!(Gpio::shared().read(&GpioPeripheral::OcFault)?, 1);
 
+    test_assert!(ok("help")?.contains("fault <load> <kind>"));
+    test_assert!(ok("status")?.contains("faults     master:- 1:- 2:- 3:- 4:-"));
+    test_assert!(ok("status")?.contains("bus        off"));
+    ok("fault 2 welded")?;
+    ok("load master 250")?;
+    test_assert!(ok("status")?.contains("faults     master:- 1:- 2:welded 3:- 4:-"));
+    test_assert!(ok("status")?.contains("loads      master:250 1:300 2:300 3:300 4:300 (mA)"));
+    ok("fault clear")?;
+    test_assert!(ok("status")?.contains("loads      master:250"));
+    ok("supply off")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 0);
+    ok("supply on")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 3_200);
+    ok("fb 1 dead")?;
+    ok("valve 10")?;
+    ok("shield reset")?;
+    test_assert!(ok("status")?.contains("loads      master:300"));
+    test_assert!(!ok("status")?.contains("forced"));
+    test_assert!(!ok("status")?.contains('!'));
+
     for bad in ["", "nope", "btn twist", "enc cw 0", "enc cw 1000", "gpio x high", "adc 18 100", "adc 26 4096", "adc 26 x",
                 "fb 0 live", "fb 5 live", "fb 1 on", "valve 5000",
                 "oc", "oc on", "oc fault 1",
-                "supply", "supply 5000", "supply x"] {
+                "supply", "supply 5000", "supply x",
+                "fault", "fault 0 short", "fault 5 short", "fault master melted", "fault 1",
+                "load 1", "load 1 x", "load 1 6000", "load x 100", "shield", "shield on"] {
         test_assert!(control::execute(bad).is_err(), "{bad:?} accepted");
     }
     Ok(())
+}
+
+static SHIELD_OC_IRQS: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn shield_oc_isr() {
+    SHIELD_OC_IRQS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// What the firmware sees of the shield, written and read through the GPIO
+/// driver only: the Relays driver is kept out, its logic is not under test.
+struct Bench(Gpio<{crate::drivers::platform::GPIO_CONFIG_SIZE}>);
+
+impl Bench {
+    const ZONES: [GpioPeripheral; 4] = [GpioPeripheral::Relay0, GpioPeripheral::Relay1, GpioPeripheral::Relay2, GpioPeripheral::Relay3];
+    const FEEDBACKS: [GpioPeripheral; 4] = [GpioPeripheral::RelayFb0, GpioPeripheral::RelayFb1, GpioPeripheral::RelayFb2, GpioPeripheral::RelayFb3];
+
+    fn master(&self, on: bool) {
+        self.0.write(&GpioPeripheral::RelayMaster, on as u32);
+    }
+
+    /// Zone 1-4
+    fn zone(&self, zone: usize, on: bool) {
+        self.0.write(&Self::ZONES[zone - 1], on as u32);
+    }
+
+    fn all_off(&self) {
+        Self::ZONES.iter().for_each(|zone| { self.0.write(zone, 0); });
+        self.master(false);
+    }
+
+    fn feedback(&self) -> Result<[u32; 4]> {
+        let mut levels = [0; 4];
+        for (level, feedback) in levels.iter_mut().zip(&Self::FEEDBACKS) {
+            *level = self.0.read(feedback)?;
+        }
+        Ok(levels)
+    }
+
+    fn oc(&self) -> Result<u32> {
+        self.0.read(&GpioPeripheral::OcFault)
+    }
+
+    /// RMS of the valve current in ADC counts, offset subtracted, sampled
+    /// over 100 ms as the firmware will (§7.1)
+    fn rms_counts(&self) -> Result<u32> {
+        let mut sum = 0.0;
+        let mut samples = 0u32;
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_millis(100) {
+            let raw = self.0.read(&GpioPeripheral::ValveCurrent)? as f64 - shield::CURRENT_OFFSET as f64;
+            sum += raw * raw;
+            samples += 1;
+            std::thread::sleep(std::time::Duration::from_micros(250));
+        }
+        Ok((sum / samples.max(1) as f64).sqrt() as u32)
+    }
+
+    /// Past the valve inrush and the feedback filter
+    fn settle(&self) {
+        System::delay_with_to_tick(Duration::from_millis(200));
+    }
+}
+
+fn test_shield_model() -> Result<()> {
+    let ok = |command: &str| control::execute(command).map_err(|e| Error::UnhandledOwned(format!("{command}: {e}")));
+    let bench = Bench(Gpio::shared());
+    ok("shield reset")?;
+    bench.all_off();
+
+    let ret = (|| -> Result<()> {
+        // At rest: nothing fed, nothing drawn, the supply on the DC bus
+        test_assert_eq!(bench.feedback()?, [1, 1, 1, 1]);
+        test_assert_eq!(bench.oc()?, 1);
+        test_assert_eq!(shield::current_rms_ma(), 0);
+        test_assert_eq!(bench.0.read(&GpioPeripheral::SupplySense)?, 3_200);
+
+        // K5 alone: only MV draws, no zone output live
+        bench.master(true);
+        test_assert_eq!(bench.feedback()?, [1, 1, 1, 1]);
+        test_assert!(shield::current_rms_ma() > 300, "no MV inrush");
+        bench.settle();
+        test_assert_eq!(shield::current_rms_ma(), 300);
+        let mv = bench.rms_counts()?;
+        test_assert!((88..=108).contains(&mv), "MV alone reads {mv} counts RMS, expected ~98");
+
+        // Zone 1 on: feedback live, zone plus MV is the 0.6 A of §7.1
+        bench.zone(1, true);
+        test_assert_eq!(bench.feedback()?, [0, 1, 1, 1]);
+        test_assert_eq!(shield::current_rms_ma(), 300 + 750, "no valve inrush");
+        bench.settle();
+        let both = bench.rms_counts()?;
+        test_assert!((177..=217).contains(&both), "zone and MV read {both} counts RMS, expected ~197");
+        bench.zone(1, false);
+        test_assert_eq!(bench.feedback()?, [1, 1, 1, 1]);
+        bench.all_off();
+        test_assert_eq!(shield::current_rms_ma(), 0);
+
+        // Short on zone 2: harmless until fed, then OcFault low with one
+        // interrupt, the bus collapses and every feedback goes dead
+        SHIELD_OC_IRQS.store(0, Ordering::Relaxed);
+        let mut irq = Gpio::shared();
+        irq.set_interrupt(&GpioPeripheral::OcFault, InterruptType::FallingEdge, true, shield_oc_isr);
+        ok("fault 2 short")?;
+        test_assert_eq!(bench.oc()?, 1, "short trips with the zone off");
+        bench.master(true);
+        bench.zone(1, true);
+        test_assert_eq!(bench.feedback()?, [0, 1, 1, 1]);
+        bench.zone(2, true);
+        let short = (bench.feedback()?, bench.oc()?, shield::current_rms_ma());
+        System::delay_with_to_tick(Duration::from_millis(50));
+        let irqs = SHIELD_OC_IRQS.load(Ordering::Relaxed);
+        bench.zone(2, false);
+        let cleared = (bench.feedback()?, bench.oc()?);
+        bench.all_off();
+        irq.set_interrupt(&GpioPeripheral::OcFault, InterruptType::FallingEdge, false, shield_oc_isr);
+        test_assert_eq!(short.0, [1, 1, 1, 1], "feedback live on a collapsed bus");
+        test_assert_eq!(short.1, 0, "OcFault not tripped by the short");
+        test_assert!(short.2 > 1_000, "short draws {} mA", short.2);
+        test_assert_eq!(irqs, 1, "OcFault interrupt not raised once");
+        test_assert_eq!(cleared, ([0, 1, 1, 1], 1), "bus not back after the shorted zone opened");
+
+        // Short on MV: trips as soon as K5 closes
+        ok("fault clear")?;
+        ok("fault master short")?;
+        bench.master(true);
+        let mv_short = bench.oc()?;
+        bench.all_off();
+        test_assert_eq!(mv_short, 0, "MV short not tripped");
+        test_assert_eq!(bench.oc()?, 1);
+
+        // Open valve on zone 3: feedback live, only MV draws
+        ok("fault clear")?;
+        ok("fault 3 open")?;
+        bench.master(true);
+        bench.zone(3, true);
+        bench.settle();
+        let open = (bench.feedback()?, shield::current_rms_ma());
+        bench.all_off();
+        test_assert_eq!(open, ([1, 1, 0, 1], 300));
+
+        // MV disconnected: the zone alone, no MV base
+        ok("fault clear")?;
+        ok("fault master open")?;
+        bench.master(true);
+        bench.zone(1, true);
+        bench.settle();
+        let mv_open = shield::current_rms_ma();
+        bench.all_off();
+        test_assert_eq!(mv_open, 300);
+
+        // Zone 4 relay not closing: feedback dead, only MV draws
+        ok("fault clear")?;
+        ok("fault 4 noclose")?;
+        bench.master(true);
+        bench.zone(4, true);
+        bench.settle();
+        let noclose = (bench.feedback()?, shield::current_rms_ma());
+        bench.all_off();
+        test_assert_eq!(noclose, ([1, 1, 1, 1], 300));
+
+        // K5 not closing: no zone gets fed
+        ok("fault clear")?;
+        ok("fault master noclose")?;
+        bench.master(true);
+        bench.zone(1, true);
+        let master_noclose = (bench.feedback()?, shield::current_rms_ma());
+        bench.all_off();
+        test_assert_eq!(master_noclose, ([1, 1, 1, 1], 0));
+
+        // Zone 1 welded: invisible with K5 open, live and drawing with K5 on
+        // and the zone commanded off
+        ok("fault clear")?;
+        ok("fault 1 welded")?;
+        test_assert_eq!(bench.feedback()?, [1, 1, 1, 1]);
+        bench.master(true);
+        bench.settle();
+        let welded = (bench.feedback()?, shield::current_rms_ma());
+        bench.all_off();
+        test_assert_eq!(welded, ([0, 1, 1, 1], 600));
+
+        // K5 welded too: current at rest with every relay commanded off
+        ok("fault master welded")?;
+        bench.settle();
+        let rest = (bench.feedback()?, shield::current_rms_ma());
+        test_assert_eq!(rest, ([0, 1, 1, 1], 600));
+
+        // K5 welded alone: a zone gets fed without K5
+        ok("fault 1 none")?;
+        bench.zone(2, true);
+        let master_welded = bench.feedback()?;
+        bench.all_off();
+        test_assert_eq!(master_welded, [1, 0, 1, 1]);
+
+        // No 24 V: K5 and the zone closed, the outputs stay dead; back on,
+        // the zone comes alive without touching the relays
+        ok("fault clear")?;
+        ok("supply off")?;
+        bench.master(true);
+        bench.zone(1, true);
+        let no_supply = (bench.feedback()?, bench.oc()?, shield::current_rms_ma());
+        test_assert!(ok("status")?.contains("bus        NO SUPPLY"));
+        ok("supply on")?;
+        let back = bench.feedback()?;
+        test_assert!(ok("status")?.contains("bus        live"));
+        // Below the 20 V threshold is no supply as well
+        ok("supply 1800")?;
+        let low = bench.feedback()?;
+        bench.all_off();
+        ok("supply on")?;
+        test_assert_eq!(no_supply, ([1, 1, 1, 1], 1, 0));
+        test_assert_eq!(back, [0, 1, 1, 1]);
+        test_assert_eq!(low, [1, 1, 1, 1]);
+
+        // Configured loads
+        ok("load 2 500")?;
+        ok("load master 0")?;
+        bench.master(true);
+        bench.zone(2, true);
+        bench.settle();
+        let loaded = shield::current_rms_ma();
+        bench.all_off();
+        test_assert_eq!(loaded, 500);
+
+        // Manual overrides win over the model
+        ok("shield reset")?;
+        bench.master(true);
+        bench.zone(1, true);
+        ok("valve 700")?;
+        let valve = bench.0.read(&GpioPeripheral::ValveCurrent)?;
+        ok("fb 1 dead")?;
+        let fb = bench.feedback()?;
+        ok("oc fault")?;
+        let oc = bench.oc()?;
+        test_assert!(ok("status")?.contains("overcurrent FAULT forced"));
+        bench.all_off();
+        test_assert_eq!(valve, 700);
+        test_assert_eq!(fb, [1, 1, 1, 1]);
+        test_assert_eq!(oc, 0);
+        Ok(())
+    })();
+
+    bench.all_off();
+    let _ = control::execute("shield reset");
+    ret
 }
 
 fn test_display_render() -> Result<()> {
@@ -419,6 +689,7 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_oc_fault,
         test_rtc_missing,
         test_control_commands,
+        test_shield_model,
         test_display_render,
         test_network_offline,
         test_network_ntp,

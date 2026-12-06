@@ -10,9 +10,10 @@
 #
 # Client of the hhg-emulator control socket: sends one command and prints
 # the reply, keeps the screen on view, or turns the keyboard into the
-# encoder and the front panel button. Relay feedback faults, the valve
-# current and 24 V presence readings and the overcurrent comparator are set
-# with the emulator commands fb, valve, supply and oc.
+# encoder and the front panel button. The shield faults of
+# documents/hardware_shield.md §7 are injected with scenario, or one by one
+# with the emulator commands fault, load and supply; fb, valve and oc force a
+# single signal over the shield model.
 #
 # Needs socat, or an nc with Unix socket support (-U -N).
 
@@ -22,6 +23,7 @@ USAGE="\
 Usage: $(basename "$0") [--control <socket>] <command> [args...]
        $(basename "$0") [--control <socket>] monitor [seconds]
        $(basename "$0") [--control <socket>] [--hold <ms>] auto
+       $(basename "$0") [--control <socket>] scenario <name> [zone]
 
 Options:
   --control <socket>  control socket path (default: \$XDG_RUNTIME_DIR/hhg-emulator.sock,
@@ -36,15 +38,36 @@ Commands:
                         right / left          enc cw 1 / enc ccw 1
                         enter / held down     enc click / enc long
                         backspace / held down btn click / btn long
+  scenario <name> [zone]
+                      shield reset, then the fault of hardware_shield.md §7, then the
+                      status; zone is 1-4 (default 1):
+                        normal              no fault (same as reset)
+                        short [zone]        valve shorted: OcFault, feedback dead, > 1 A
+                        open [zone]         valve disconnected: feedback live, no current
+                        noclose [zone]      relay not closing: feedback dead, no current
+                        welded [zone]       relay welded: live and drawing with K5 on
+                        rest-current [zone] relay and K5 welded: current at rest
+                        master-welded       K5 welded: zones fed without K5
+                        master-noclose      K5 not closing: no zone ever fed
+                        mv-open             master valve disconnected: no MV base current
+                        mv-short            master valve shorted: OcFault as K5 closes
+                        no24v               no 24 V on the DC bus
+                        low24v              DC bus under the 20 V threshold (~18 V)
+                        reset               repair everything, release the overrides
+                        list                these names
   anything else       sent to the emulator as it is, \"help\" lists the commands
 
 Examples:
-  status              relays, master, zone feedback, LEDs, valve current, supply, overcurrent, WiFi
-  fb 1 live           zone 1 feedback stuck live (welded contact), fb 1 float to release
-  fb 2 dead           zone 2 feedback stays dead (relay not closing)
-  valve 1200          valve current sense reads 1200 (raw 12 bit ADC)
-  supply 0            no 24 V on the DC bus (raw 12 bit ADC), supply float to release
-  oc fault            overcurrent comparator trips (short), oc clear to release"
+  status              relays, master, zone feedback, LEDs, valve current, supply, overcurrent,
+                      shield faults, loads and bus, WiFi
+  scenario short 2    zone 2 shorts as soon as it is switched on
+  fault 3 open        zone 3 valve disconnected, on top of the current faults
+  fault clear         repair every load
+  load 1 450          zone 1 valve holds 450 mA
+  supply off          no 24 V on the DC bus, supply on to restore
+  fb 1 live           force zone 1 feedback live, fb 1 float to release
+  valve 1200          force the valve current sense to 1200 (raw 12 bit ADC)
+  oc fault            force the overcurrent comparator, oc clear to release"
 
 SOCKET="${XDG_RUNTIME_DIR:-/tmp}/hhg-emulator.sock"
 HOLD_MS=700
@@ -80,6 +103,53 @@ command_mode() {
     reply="$(send "$@")" || exit 1
     printf '%s\n' "${reply}"
     [[ "${reply}" != ERR* ]]
+}
+
+SCENARIOS=(normal short open noclose welded rest-current master-welded master-noclose mv-open mv-short no24v low24v reset list)
+
+# Shield reset, then the commands of one fault scenario, then the status
+scenario_mode() {
+    local name="${1:-}" zone="${2:-1}"
+    local -a commands=()
+
+    if [[ -z "${name}" || "${name}" == "list" ]]; then
+        printf '%s\n' "${SCENARIOS[@]}"
+        [[ -n "${name}" ]]
+        return
+    fi
+    if [[ ! "${zone}" =~ ^[1-4]$ ]]; then
+        echo "bad zone: ${zone} (1-4)" >&2
+        exit 1
+    fi
+
+    case "${name}" in
+        normal | reset) ;;
+        short | open | noclose | welded) commands=("fault ${zone} ${name}") ;;
+        rest-current) commands=("fault ${zone} welded" "fault master welded") ;;
+        master-welded) commands=("fault master welded") ;;
+        master-noclose) commands=("fault master noclose") ;;
+        mv-open) commands=("fault master open") ;;
+        mv-short) commands=("fault master short") ;;
+        no24v) commands=("supply off") ;;
+        # 18 V at about 94 counts per volt, under the 1880 of 20 V
+        low24v) commands=("supply 1700") ;;
+        *)
+            printf 'unknown scenario: %s\n\n%s\n' "${name}" "${USAGE}" >&2
+            exit 1
+            ;;
+    esac
+
+    local command reply
+    for command in "shield reset" "${commands[@]}"; do
+        reply="$(send "${command}")" || exit 1
+        if [[ "${reply}" == ERR* ]]; then
+            printf '%s: %s\n' "${command}" "${reply}" >&2
+            exit 1
+        fi
+        printf '%-22s %s\n' "${command}" "${reply}"
+    done
+    echo
+    send status
 }
 
 monitor_mode() {
@@ -199,5 +269,6 @@ fi
 case "$1" in
     monitor) shift; monitor_mode "$@" ;;
     auto) auto_mode ;;
+    scenario) shift; scenario_mode "$@" ;;
     *) command_mode "$@" ;;
 esac

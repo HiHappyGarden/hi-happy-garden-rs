@@ -402,9 +402,14 @@ zona incollata viene rilevata al passo 1, mentre K5 alimenta ancora il bus.
 - `RelayFb*` e `OcFault` sono configurati `NoPull` perché il pull-up è sullo shield. Sulla scheda
   di sviluppo (modulo relè, senza shield) questi pin restano flottanti e leggono valori casuali:
   per lavorarci prima dello shield va abilitato il pull-up interno.
-- Emulatore: il feedback non dipende da `SupplySense`, e senza un valore impostato `SupplySense`
-  vale 2048 (circa 22 V, sopra la soglia proposta). Nei test conviene impostarlo dal control
-  socket (`supply 3200` o `supply 900`), insieme a `fb`, `valve` e `oc`.
+- Emulatore: il lato valvole dello shield è un modello (`main/src/drivers/emulator/shield.rs`)
+  che reagisce ai relè. Una zona è viva solo con K5 chiuso, il suo relè chiuso e `SupplySense`
+  ≥ 1880; `SupplySense` vale 3200 se non impostato. `ValveCurrent` è una sinusoide a 50 Hz
+  attorno a 2048, con 300 mA per valvola e per MV (spunto ×2,5 per 150 ms). I guasti del §7 si
+  iniettano per carico dal control socket: `fault <master|1-4> short|open|noclose|welded|none`,
+  `load`, `supply on|off`, `shield reset`; `fb`, `valve` e `oc` restano come forzature manuali.
+  `scripts/hhg-emulator-cli.sh scenario <nome> [zona]` applica gli scenari già pronti
+  (`scenario list`).
 
 ## 8. Lavoro firmware necessario
 

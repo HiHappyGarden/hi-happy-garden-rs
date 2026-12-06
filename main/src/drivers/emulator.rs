@@ -56,6 +56,7 @@ mod gpio;
 mod i2c;
 mod lwip;
 mod sh1106;
+mod shield;
 mod system;
 mod uart;
 
