@@ -119,6 +119,68 @@ pub fn set_online(online: bool) {
     cyw43::set_online(online);
 }
 
+/// Patterns of `hhg-emulator --only`, see [`set_test_filter`].
+#[cfg(feature = "tests")]
+static TEST_FILTER: std::sync::OnceLock<alloc::vec::Vec<alloc::string::String>> = std::sync::OnceLock::new();
+
+/// Runs only the tests whose `Tag::test_name` contains one of the
+/// comma-separated `patterns`, case ignored: `RelaysTests` selects a whole
+/// group, `shield` every test with shield in its name.
+///
+/// Must be called before the firmware starts, later calls are ignored.
+#[cfg(feature = "tests")]
+pub fn set_test_filter(patterns: &str) {
+    let patterns = patterns
+        .split(',')
+        .map(str::trim)
+        .filter(|pattern| !pattern.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let _ = TEST_FILTER.set(patterns);
+}
+
+/// Whether the test `name` of the group `tag` passes the `--only` filter.
+#[cfg(feature = "tests")]
+pub(crate) fn test_selected(tag: &str, name: &str) -> bool {
+    match TEST_FILTER.get() {
+        Some(patterns) if !patterns.is_empty() => {
+            let full = alloc::format!("{tag}::{name}").to_lowercase();
+            patterns.iter().any(|pattern| full.contains(pattern.as_str()))
+        }
+        _ => true,
+    }
+}
+
+/// What the driver tests need of the emulated board beyond the firmware
+/// API: the control channel, to inject the shield faults, and the level of
+/// the outputs, which `Gpio::read` does not serve.
+#[cfg(feature = "tests")]
+pub(in crate::drivers) mod bench {
+    use alloc::string::String;
+
+    use crate::drivers::platform::GpioPeripheral;
+
+    use super::{board, control, gpio};
+
+    /// One control command, as `hhg-emulator-cli.sh` would send it.
+    pub(in crate::drivers) fn control(line: &str) -> Result<String, String> {
+        control::execute(line)
+    }
+
+    /// Level driven on a relay output, `None` for any other peripheral.
+    pub(in crate::drivers) fn relay_output(relay: GpioPeripheral) -> Option<bool> {
+        let pin = match relay {
+            GpioPeripheral::RelayMaster => board::RELAY_MASTER,
+            GpioPeripheral::Relay0 => board::RELAYS[0],
+            GpioPeripheral::Relay1 => board::RELAYS[1],
+            GpioPeripheral::Relay2 => board::RELAYS[2],
+            GpioPeripheral::Relay3 => board::RELAYS[3],
+            _ => return None,
+        };
+        Some(gpio::output_level(pin) == Some(true))
+    }
+}
+
 /// Locks a model state, ignoring poisoning.
 ///
 /// A panic in a firmware thread must not take the whole emulated board down

@@ -98,7 +98,7 @@ fn active() -> Schedule {
 }
 
 /// Polls `cond` every 50 ms for at most `timeout`.
-fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
+pub(in crate::apps) fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
     const STEP: Duration = Duration::from_millis(50);
     let mut waited = Duration::ZERO;
     while !cond() {
@@ -111,7 +111,7 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
     true
 }
 
-fn relay_flag(relay: ZoneRelay) -> EventBits {
+pub(in crate::apps) fn relay_flag(relay: ZoneRelay) -> EventBits {
     (match relay {
         ZoneRelay::Relay0 => StatusFlag::DisbursementZoneRelay0,
         ZoneRelay::Relay1 => StatusFlag::DisbursementZoneRelay1,
@@ -122,7 +122,7 @@ fn relay_flag(relay: ZoneRelay) -> EventBits {
 
 /// Runs `test` on the shared schedules and zones, then restores them and
 /// clears the disbursement flags.
-fn with_shared_restored(test: impl FnOnce() -> Result<()>) -> Result<()> {
+pub(in crate::apps) fn with_shared_restored(test: impl FnOnce() -> Result<()>) -> Result<()> {
     let schedules = *ScheduleController::shared();
     let zones = *ZoneController::shared();
     clear_disbursement();

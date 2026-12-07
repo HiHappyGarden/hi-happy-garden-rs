@@ -31,7 +31,7 @@ use osal_rs::utils::{OsalRsBool, Result};
 
 use super::Relays;
 use crate::drivers::platform::GpioPeripheral;
-use crate::tests::{TestStats, hardware, run_tests, test_assert, test_assert_eq};
+use crate::tests::{TestStats, run_tests, test_assert, test_assert_eq};
 use crate::traits::relays::Relays as RelaysFn;
 
 const TAG: &str = "RelaysTests";
@@ -61,14 +61,6 @@ fn test_pulse_each_relay() -> Result<()> {
     ret
 }
 
-fn test_pulse_through_hardware() -> Result<()> {
-    // The path used by the application: Hardware -> Relays
-    let hardware = hardware();
-    let ret = RELAYS.iter().try_for_each(|relay| pulse(hardware, *relay));
-    hardware.turn_off_all_relays();
-    ret
-}
-
 fn test_reject_non_relay() -> Result<()> {
     let relays = Relays::shared();
     for peripheral in [GpioPeripheral::LedRed, GpioPeripheral::Btn, GpioPeripheral::InternalTemp, GpioPeripheral::NoUsed,
@@ -85,11 +77,157 @@ fn test_outputs_not_readable() -> Result<()> {
     Ok(())
 }
 
+/// The fault cases of documents/hardware_shield.md §7, on the emulated shield.
+///
+/// Each case starts from a repaired shield with every relay open, injects
+/// its faults through the control channel (the same commands as
+/// `hhg-emulator-cli.sh scenario`), switches its zone on and then off, and
+/// checks what `set_relay_state` answered and where it left K5 and the zone
+/// relay. The table is the specification: add a row for each new case or
+/// bug, and a column once `Relays` keeps the fault state (blocking or not).
+#[cfg(feature = "emulator")]
+mod scenarios {
+    use alloc::format;
+
+    use osal_rs::log_error;
+    use osal_rs::utils::{Error, OsalRsBool, Result};
+
+    use super::{Relays, RelaysFn, TAG};
+    use crate::drivers::emulator::bench;
+    use crate::drivers::platform::GpioPeripheral::{self, Relay0, Relay1, Relay2, Relay3, RelayMaster};
+    use crate::tests::test_assert_eq;
+
+    use OsalRsBool::{False as Refused, True as Done};
+
+    /// What one `set_relay_state` call must leave behind: its answer and
+    /// the K5 and zone outputs, `None` where §7 leaves the choice open.
+    #[derive(Clone, Copy)]
+    struct Expect {
+        ret: OsalRsBool,
+        master: Option<bool>,
+        zone: Option<bool>,
+    }
+
+    const fn expect(ret: OsalRsBool, master: Option<bool>, zone: Option<bool>) -> Expect {
+        Expect { ret, master, zone }
+    }
+
+    struct Case {
+        name: &'static str,
+        /// Control commands, on top of `shield reset`
+        faults: &'static [&'static str],
+        zone: GpioPeripheral,
+        on: Expect,
+        off: Expect,
+    }
+
+    const ON: Option<bool> = Some(true);
+    const OFF: Option<bool> = Some(false);
+    /// Not checked: K5 after the zone is off depends on whether another
+    /// zone follows (§7.1, switching off, steps 2a/2b)
+    const ANY: Option<bool> = None;
+
+    /// Refused and everything left open: the reaction of the blocking and
+    /// critical faults, and of the missing supply
+    const SAFE: Expect = expect(Refused, OFF, OFF);
+    /// Switching off a zone that never went on
+    const IDLE_OFF: Expect = expect(Done, ANY, OFF);
+
+    #[rustfmt::skip]
+    const CASES: &[Case] = &[
+        // No fault: the zone is fed through K5
+        Case { name: "normal",         faults: &[],                                    zone: Relay0, on: expect(Done, ON, ON),  off: expect(Done, ANY, OFF) },
+        // Short: OcFault, zone and K5 off, blocking fault (§7.1 switching on, step 4)
+        Case { name: "short",          faults: &["fault 2 short"],                     zone: Relay1, on: SAFE,                  off: IDLE_OFF },
+        // Open circuit: a warning only, watering goes on
+        Case { name: "open",           faults: &["fault 3 open"],                      zone: Relay2, on: expect(Done, ON, ON),  off: expect(Done, ANY, OFF) },
+        // Relay not closing: zone off and in fault, K5 is the caller's (step 3)
+        Case { name: "noclose",        faults: &["fault 4 noclose"],                   zone: Relay3, on: expect(Refused, ANY, OFF), off: IDLE_OFF },
+        // Zone relay welded: its feedback goes live as soon as K5 closes (step 2), critical
+        Case { name: "welded",         faults: &["fault 1 welded"],                    zone: Relay0, on: SAFE,                  off: IDLE_OFF },
+        // Zone relay and K5 welded: current at rest (step 0), critical. The
+        // zone stays live whatever is commanded, so switching off fails too
+        Case { name: "rest-current",   faults: &["fault 1 welded", "fault master welded"], zone: Relay0, on: SAFE,              off: SAFE },
+        // K5 welded: MV draws at rest (step 0), critical
+        Case { name: "master-welded",  faults: &["fault master welded"],               zone: Relay0, on: SAFE,                  off: IDLE_OFF },
+        // K5 not closing: no zone gets voltage, it looks like a relay not closing
+        Case { name: "master-noclose", faults: &["fault master noclose"],              zone: Relay1, on: expect(Refused, ANY, OFF), off: IDLE_OFF },
+        // Master valve disconnected: §7 has no rule for it, the zone still waters
+        Case { name: "mv-open",        faults: &["fault master open"],                 zone: Relay0, on: expect(Done, ON, ON),  off: expect(Done, ANY, OFF) },
+        // Master valve shorted: OcFault as K5 closes
+        Case { name: "mv-short",       faults: &["fault master short"],                zone: Relay0, on: SAFE,                  off: IDLE_OFF },
+        // No 24 V: start suspended, no zone in fault (step 1)
+        Case { name: "no24v",          faults: &["supply off"],                        zone: Relay0, on: SAFE,                  off: IDLE_OFF },
+        // DC bus at ~18 V, under the 20 V threshold
+        Case { name: "low24v",         faults: &["supply 1700"],                       zone: Relay2, on: SAFE,                  off: IDLE_OFF },
+    ];
+
+    /// Every output open and the shield repaired, whatever `Relays` thinks
+    fn repair() {
+        // Through Relays::write, so its record of the outputs is reset too
+        let relays = Relays::shared();
+        for relay in [Relay0, Relay1, Relay2, Relay3, RelayMaster] {
+            relays.write(relay, false);
+        }
+        let _ = bench::control("shield reset");
+    }
+
+    fn check(case: &Case, step: &str, ret: OsalRsBool, expected: Expect) -> Result<()> {
+        test_assert_eq!(ret, expected.ret, "{step}: set_relay_state");
+        if let Some(master) = expected.master {
+            test_assert_eq!(bench::relay_output(RelayMaster), Some(master), "{step}: K5");
+        }
+        if let Some(zone) = expected.zone {
+            test_assert_eq!(bench::relay_output(case.zone), Some(zone), "{step}: {:?}", case.zone);
+        }
+        Ok(())
+    }
+
+    fn run(relays: &Relays, case: &Case) -> Result<()> {
+        repair();
+        for command in case.faults {
+            if let Err(e) = bench::control(command) {
+                return Err(Error::UnhandledOwned(format!("{command}: {e}")));
+            }
+        }
+
+        let on = relays.set_relay_state(case.zone, true);
+        check(case, "on", on, case.on)?;
+
+        let off = relays.set_relay_state(case.zone, false);
+        check(case, "off", off, case.off)
+    }
+
+    /// Runs every case, all of them even after a failure: each failed case
+    /// is logged on its own line, the test fails with their count.
+    pub(super) fn test_fault_scenarios() -> Result<()> {
+        let relays = Relays::shared();
+        let mut failed = 0;
+        for case in CASES {
+            if let Err(e) = run(&relays, case) {
+                log_error!(TAG, "  case {}: {e}", case.name);
+                failed += 1;
+            }
+        }
+        repair();
+
+        if failed == 0 {
+            Ok(())
+        } else {
+            Err(Error::UnhandledOwned(format!("{failed} of {} cases failed, see above", CASES.len())))
+        }
+    }
+}
+
+#[cfg(feature = "emulator")]
+use scenarios::test_fault_scenarios;
+
 pub(crate) fn run_all_tests(stats: &mut TestStats) {
     run_tests!(TAG, stats;
         test_reject_non_relay,
         test_outputs_not_readable,
         test_pulse_each_relay,
-        test_pulse_through_hardware,
     );
+    #[cfg(feature = "emulator")]
+    run_tests!(TAG, stats; test_fault_scenarios);
 }

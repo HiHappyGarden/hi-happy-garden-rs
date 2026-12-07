@@ -18,7 +18,7 @@
  *
  ***************************************************************************/
 
-use osal_rs::println;
+use osal_rs::os::MutexFn;
 use osal_rs::utils::{Bytes, Error, Result};
 
 use crate::apps::DISPLAY_INPUT_MAX_SIZE;
@@ -26,7 +26,9 @@ use crate::apps::DISPLAY_INPUT_MAX_SIZE;
 use crate::apps::display::number::Number;
 use crate::apps::display::select::Select;
 use crate::apps::screen_route::{StateMachine, step};
+use crate::apps::sprinkler::Sprinkler;
 use crate::apps::sprinkler::zone::{ZoneController, ZoneRelay};
+use crate::drivers::date_time::DateTime;
 use crate::traits::screen::{Answer, Nav, Screen, ScreenParam, ScreenRoute, ScreenRouteCtx, ScreenSelections};
 
 #[cfg(feature = "tests")]
@@ -123,8 +125,8 @@ impl ScreenManual {
             .ok_or(Error::NotFound)?;
             
             let zone = ZoneRelay::from(zone as u8);
-            
-            todo!("No implemented action for selected zone: {:?} minutes: {:?}", zone, value);
+            let now = DateTime::from_timestamp_locale(rtc.lock()?.get_timestamp()?, true)?;
+            Sprinkler::start_manual(zone, value, now)?;
 
             Ok(Nav::Pop(false))
         } else {

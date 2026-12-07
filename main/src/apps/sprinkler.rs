@@ -21,7 +21,7 @@
 #![allow(dead_code)]
 
 #[cfg(feature = "tests")]
-pub(super) mod tests;
+pub(in crate::apps) mod tests;
 
 pub(in crate::apps) mod commons;
 pub(in crate::apps) mod zone;
@@ -32,10 +32,10 @@ use core::sync::atomic::AtomicUsize;
 use core::time::Duration;
 
 use alloc::vec::Vec;
-use osal_rs::log_info;
+use osal_rs::{log_error, log_info};
 use osal_rs::os::types::{EventBits, StackType, UBaseType};
 use osal_rs::os::{BytesHasLen, QueueStreamed, QueueStreamedFn, Thread, ThreadFn, ToTick};
-use osal_rs::utils::{OnceBox, Result};
+use osal_rs::utils::{Error, OnceBox, OsalRsBool, Result};
 use osal_rs_serde::{Deserialize, Serialize};
 
 use crate::apps::DISPLAY_INPUT_MAX_SIZE;
@@ -168,6 +168,32 @@ impl Sprinkler {
     }
 
 
+    /// Waters `zone` for `minutes` from the manual screen: queued like a
+    /// schedule zone, so it waits for the zones already running. Zero
+    /// minutes does nothing; an inactive zone is refused, as the schedules
+    /// skip it.
+    pub(in crate::apps) fn start_manual(zone_relay: ZoneRelay, minutes: u8, now: DateTime) -> Result<()> {
+        if minutes == 0 {
+            return Ok(());
+        }
+
+        let zone = &ZoneController::shared()[u8::from(zone_relay) as usize];
+        if zone.zone_relay != zone_relay || zone.status != Status::ACTIVE {
+            log_error!(APP_TAG, "Manual watering: zone {:?} not active", zone_relay);
+            return Err(Error::Unhandled("zone not active"));
+        }
+
+        let data = SprinklerTriggerData {
+            zone: zone.clone(),
+            start: now,
+            duration: minutes as u16 * DateTime::SECONDS_PER_MINUTE as u16,
+            status: Status::ACTIVE,
+            weight: zone.weight,
+        };
+        log_info!(APP_TAG, "Manual watering: zone {:?} for {} min", zone_relay, minutes);
+        QUEUE_ZONES.get().ok_or(Error::NullPtr)?.post(&data, Duration::from_millis(100).to_ticks())
+    }
+
     fn handle_schedule_not_running(schedule: &mut Schedule, now: DateTime) -> bool{
         //let zones = &mut QUEUE_ZONES.get().unwrap().lock().unwrap();
 
@@ -212,8 +238,7 @@ impl Sprinkler {
         };
 
         if current.status == Status::ACTIVE {
-            current.status = Status::RUN;
-            Self::set_relay(current.zone.zone_relay, true);
+            Self::start_head(fifo);
             return;
         }
 
@@ -228,16 +253,37 @@ impl Sprinkler {
         let finished = fifo.remove(0).zone.zone_relay;
 
         match fifo.first_mut() {
+            // Same relay: it stays closed
+            Some(next) if next.zone.zone_relay == finished => next.status = Status::RUN,
             Some(next) => {
-                next.status = Status::RUN;
-                if next.zone.zone_relay != finished {
-                    // raise the next flag first: no gap in DISBURSEMENT_MASK
-                    StatusSignal::set(Self::relay_flag(next.zone.zone_relay) as EventBits);
-                    Self::set_relay(finished, false);
-                    Self::set_relay(next.zone.zone_relay, true);
-                }
+                // Closed first, its flag still up: switching off takes the
+                // feedback check, and DISBURSEMENT_MASK must not drop to zero.
+                // Then the flags swap, next raised first, overlapping only
+                // between two calls
+                Self::switch_relay(finished, false);
+                StatusSignal::set(Self::relay_flag(next.zone.zone_relay) as EventBits);
+                StatusSignal::clear(Self::relay_flag(finished) as EventBits);
+                Self::start_head(fifo);
             }
-            None => Self::set_relay(finished, false),
+            None => {
+                Self::set_relay(finished, false);
+            }
+        }
+    }
+
+    /// Opens the zone at the head of the FIFO. A zone `Relays` refuses to
+    /// open (a fault of documents/hardware_shield.md §7, or no 24 V) is
+    /// dropped and the next one is tried, so one faulty zone does not stop
+    /// the rest of the schedule.
+    fn start_head(fifo: &mut Vec<SprinklerTriggerData>) {
+        while let Some(head) = fifo.first_mut() {
+            head.status = Status::RUN;
+            let relay = head.zone.zone_relay;
+            if Self::set_relay(relay, true) {
+                return;
+            }
+            log_error!(APP_TAG, "Zone {:?} not started, skipped", relay);
+            fifo.remove(0);
         }
     }
 
@@ -252,24 +298,36 @@ impl Sprinkler {
     }
 
     /// Drives one zone relay and its `Disbursement*` status flag together,
-    /// so the flags always mirror the GPIO outputs.
-    fn set_relay(relay: ZoneRelay, on: bool) {
+    /// so the flags always mirror the GPIO outputs. Returns whether
+    /// `Relays` did it: a zone that does not open keeps its flag down.
+    fn set_relay(relay: ZoneRelay, on: bool) -> bool {
         let flag = Self::relay_flag(relay);
+
+        if on {
+            StatusSignal::set(flag as EventBits);
+            let done = Self::switch_relay(relay, true);
+            if !done {
+                StatusSignal::clear(flag as EventBits);
+            }
+            done
+        } else {
+            // Down whatever happens: a relay that does not open (welded) has
+            // already made Relays cut K5 off
+            let done = Self::switch_relay(relay, false);
+            StatusSignal::clear(flag as EventBits);
+            done
+        }
+    }
+
+    /// The relay alone, flags untouched: whether `Relays` did it.
+    fn switch_relay(relay: ZoneRelay, on: bool) -> bool {
         let gpio = match relay {
             ZoneRelay::Relay0 => GpioPeripheral::Relay0,
             ZoneRelay::Relay1 => GpioPeripheral::Relay1,
             ZoneRelay::Relay2 => GpioPeripheral::Relay2,
             ZoneRelay::Relay3 => GpioPeripheral::Relay3,
         };
-
-        if on {
-            StatusSignal::set(flag as EventBits);
-            Relays::shared().set_relay_state(gpio, true);
-            todo!("START Schedule");
-        } else {
-            Relays::shared().set_relay_state(gpio, false);
-            StatusSignal::clear(flag as EventBits);
-        }
+        Relays::shared().set_relay_state(gpio, on) == OsalRsBool::True
     }
 
     /// Handles [`StatusFlag::DisbursementForcedStop`]: closes every relay,
