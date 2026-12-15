@@ -32,6 +32,7 @@ use core::sync::atomic::AtomicUsize;
 use core::time::Duration;
 
 use alloc::vec::Vec;
+use at_parser_rs::context::AtContext;
 use osal_rs::{log_error, log_info};
 use osal_rs::os::types::{EventBits, StackType, UBaseType};
 use osal_rs::os::{BytesHasLen, QueueStreamed, QueueStreamedFn, Thread, ThreadFn, ToTick};
@@ -39,6 +40,7 @@ use osal_rs::utils::{Error, OnceBox, OsalRsBool, Result};
 use osal_rs_serde::{Deserialize, Serialize};
 
 use crate::apps::DISPLAY_INPUT_MAX_SIZE;
+use crate::apps::parser::{Parser, at_cmd_response};
 use crate::apps::signals::status::{StatusFlag, StatusSignal};
 use crate::apps::sprinkler::commons::Status;
 use crate::apps::sprinkler::schedule::{Schedule, ScheduleController, ScheduleZone};
@@ -125,8 +127,6 @@ impl Default for Sprinkler {
 
 impl Sprinkler {
     const FILE_NAME: &'static str = "sprinkler.json";
-    pub(in crate::apps) const AT_CMD: &'static str = "AT+SPK";
-    pub(in crate::apps) const AT_RESP: &'static str = "+SPK: ";
 
     pub(in crate::apps) fn new() -> Self {
         Self {
@@ -392,5 +392,39 @@ impl Default for SprinklerTriggerData {
             weight: 0,
             status: Status::UNACTIVE,
         }
+    }
+}
+
+
+pub(in crate::apps)  struct SprinklerController;
+
+impl AtContext<{Parser::CMD_SIZE}> for SprinklerController {
+    fn exec(&mut self, at_response: &'static str) -> at_parser_rs::AtResult<'_, {Parser::CMD_SIZE}> {
+        Err((at_response, at_parser_rs::AtError::NotSupported))
+    }
+
+    fn query(&mut self, at_response: &'static str) -> at_parser_rs::AtResult<'_, {Parser::CMD_SIZE}> {
+        Err((at_response, at_parser_rs::AtError::NotSupported))
+    }
+
+    fn test(&mut self, at_response: &'static str) -> at_parser_rs::AtResult<'_, {Parser::CMD_SIZE}> {
+        Ok(at_cmd_response!(at_response; "<st <value>,<minutes> | sv"))
+    }
+
+    fn set(&mut self, at_response: &'static str, _args: at_parser_rs::Args) -> at_parser_rs::AtResult<'_, {Parser::CMD_SIZE}> {
+        Err((at_response, at_parser_rs::AtError::NotSupported))
+    }
+}
+
+
+static mut CONTROLLER: SprinklerController = SprinklerController;
+
+impl SprinklerController {
+    pub(in crate::apps) const AT_CMD: &'static str = "AT+SPK";
+    pub(in crate::apps) const AT_RESP: &'static str = "+SPK: ";
+
+
+    pub(in crate::apps) const fn shared() -> &'static mut Self {
+        unsafe {&mut * &raw mut CONTROLLER }
     }
 }
