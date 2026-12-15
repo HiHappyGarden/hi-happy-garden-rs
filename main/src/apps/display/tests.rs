@@ -853,4 +853,5 @@ pub(in crate::apps) fn run_all_tests(stats: &mut TestStats) {
         test_date_day_capped,
         test_date_confirm,
     );
+    super::header::tests::run_all_tests(stats);
 }

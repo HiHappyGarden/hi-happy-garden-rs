@@ -35,6 +35,7 @@ use osal_rs::utils::{Error, OnceBox, Result};
 
 use crate::apps::config::{Config, ConfigAt, DaylightSavingTime, WifiConfig, NtpConfig};
 use crate::apps::session::{Session, User};
+use crate::apps::sprinkler::SprinklerController;
 use crate::apps::sprinkler::schedule::ScheduleController;
 use crate::apps::sprinkler::zone::ZoneController;
 use crate::apps::system_handler::SystemHandler;
@@ -153,6 +154,7 @@ impl Initializable for Parser {
                 (NtpConfig::AT_CMD, NtpConfig::AT_RESP, &mut ntp_config_at),
                 (ScheduleController::AT_CMD, ScheduleController::AT_RESP, ScheduleController::shared()),
                 (ZoneController::AT_CMD, ZoneController::AT_RESP, ZoneController::shared()),
+                (SprinklerController::AT_CMD, SprinklerController::AT_RESP, SprinklerController::shared()),
             ];
 
             parser.set_commands(commands);

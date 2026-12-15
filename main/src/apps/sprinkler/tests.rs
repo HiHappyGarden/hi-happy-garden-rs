@@ -33,6 +33,9 @@
 
 use core::time::Duration;
 
+use alloc::format;
+use at_parser_rs::Args;
+use at_parser_rs::context::AtContext;
 use osal_rs::os::types::EventBits;
 use osal_rs::os::{BytesHasLen, QueueStreamed, QueueStreamedFn, System, ToTick};
 use osal_rs::utils::Result;
@@ -40,8 +43,10 @@ use osal_rs::utils::Result;
 use super::commons::Status;
 use super::schedule::{Schedule, ScheduleController, ScheduleZone};
 use super::zone::{Zone, ZoneController, ZoneRelay};
-use super::{QUEUE_ZONES, Sprinkler, SprinklerTriggerData, DISBURSEMENT_MASK};
+use super::{QUEUE_ZONES, Sprinkler, SprinklerController, SprinklerTriggerData, DISBURSEMENT_MASK};
 use crate::apps::DISPLAY_INPUT_MAX_SIZE;
+use crate::apps::parser::Parser;
+use crate::apps::test_helpers::{at_body, at_error, logged};
 use crate::apps::signals::status::{StatusFlag, StatusSignal};
 use crate::drivers::date_time::DateTime;
 use crate::tests::{TestStats, run_tests, test_assert, test_assert_eq};
@@ -98,7 +103,7 @@ fn active() -> Schedule {
 }
 
 /// Polls `cond` every 50 ms for at most `timeout`.
-fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
+pub(in crate::apps) fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
     const STEP: Duration = Duration::from_millis(50);
     let mut waited = Duration::ZERO;
     while !cond() {
@@ -111,7 +116,7 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
     true
 }
 
-fn relay_flag(relay: ZoneRelay) -> EventBits {
+pub(in crate::apps) fn relay_flag(relay: ZoneRelay) -> EventBits {
     (match relay {
         ZoneRelay::Relay0 => StatusFlag::DisbursementZoneRelay0,
         ZoneRelay::Relay1 => StatusFlag::DisbursementZoneRelay1,
@@ -122,7 +127,7 @@ fn relay_flag(relay: ZoneRelay) -> EventBits {
 
 /// Runs `test` on the shared schedules and zones, then restores them and
 /// clears the disbursement flags.
-fn with_shared_restored(test: impl FnOnce() -> Result<()>) -> Result<()> {
+pub(in crate::apps) fn with_shared_restored(test: impl FnOnce() -> Result<()>) -> Result<()> {
     let schedules = *ScheduleController::shared();
     let zones = *ZoneController::shared();
     clear_disbursement();
@@ -506,6 +511,160 @@ fn test_check_waters_active_zone() -> Result<()> {
     })
 }
 
+const RELAYS: [ZoneRelay; 4] = [ZoneRelay::Relay0, ZoneRelay::Relay1, ZoneRelay::Relay2, ZoneRelay::Relay3];
+
+fn spk_set(raw: &str) -> Result<alloc::string::String> {
+    at_body(SprinklerController::shared().set(SprinklerController::AT_RESP, Args { raw }))
+}
+
+fn spk_set_error(raw: &str) -> Result<alloc::string::String> {
+    at_error(SprinklerController::shared().set(SprinklerController::AT_RESP, Args { raw }))
+}
+
+fn spk_query() -> Result<alloc::string::String> {
+    at_body(SprinklerController::shared().query(SprinklerController::AT_RESP))
+}
+
+/// Only zone `idx` ACTIVE, the others UNACTIVE.
+fn only_zone_active(idx: usize) {
+    for zone in ZoneController::shared().iter_mut() {
+        zone.status = Status::UNACTIVE;
+    }
+    ZoneController::shared()[idx].status = Status::ACTIVE;
+}
+
+fn test_spk_test_form() -> Result<()> {
+    let body = at_body(SprinklerController::shared().test(SprinklerController::AT_RESP))?;
+    test_assert!(body.contains("st") && body.contains("sp"), "test form {body:?}");
+    Ok(())
+}
+
+fn test_spk_exec_not_supported() -> Result<()> {
+    test_assert_eq!(at_error(SprinklerController::shared().exec(SprinklerController::AT_RESP))?, "NotSupported");
+    Ok(())
+}
+
+fn test_spk_set_requires_login() -> Result<()> {
+    with_shared_restored(|| {
+        test_assert_eq!(spk_set_error("st,0,1")?, Parser::NOT_LOGGED_RESPONSE);
+        test_assert_eq!(spk_set_error("sp")?, Parser::NOT_LOGGED_RESPONSE);
+        test_assert!(!wait_until(Duration::from_millis(500), disbursement_in_progress),
+            "a zone started without login");
+        Ok(())
+    })
+}
+
+fn test_spk_set_invalid() -> Result<()> {
+    with_shared_restored(|| logged(|| {
+        for zone in ZoneController::shared().iter_mut() {
+            zone.status = Status::ACTIVE;
+        }
+        let out_of_range = format!("st,{},1", ZoneController::SIZE);
+        for raw in ["", "xx", "st", "st,0", "st,a,1", "st,0,a", "st,-1,1", "st,0,-1", "st,0,256", "st,256,1", out_of_range.as_str()] {
+            test_assert_eq!(spk_set_error(raw)?, "InvalidArgs", "{raw:?} accepted");
+        }
+        test_assert!(!wait_until(Duration::from_millis(500), disbursement_in_progress),
+            "an invalid command started a zone");
+        Ok(())
+    }))
+}
+
+fn test_spk_start_inactive_zone() -> Result<()> {
+    // As the manual screen: an inactive zone is refused, nothing is watered
+    with_shared_restored(|| logged(|| {
+        for zone in ZoneController::shared().iter_mut() {
+            zone.status = Status::UNACTIVE;
+        }
+        test_assert_eq!(spk_set_error("st,1,1")?, "InvalidArgs");
+        test_assert!(!wait_until(Duration::from_millis(500), disbursement_in_progress),
+            "inactive zone watered");
+        Ok(())
+    }))
+}
+
+fn test_spk_start_zero_minutes() -> Result<()> {
+    // Zero minutes is accepted and does nothing
+    with_shared_restored(|| logged(|| {
+        only_zone_active(1);
+        test_assert!(spk_set("st,1,0")?.is_empty());
+        test_assert!(!wait_until(Duration::from_millis(500), disbursement_in_progress),
+            "zero minutes started a zone");
+        Ok(())
+    }))
+}
+
+fn test_spk_start_query_stop() -> Result<()> {
+    // AT+SPK=st opens the zone, AT+SPK? reports it, AT+SPK=sp closes it
+    with_shared_restored(|| logged(|| {
+        only_zone_active(1);
+
+        test_assert_eq!(spk_query()?, "-1\r\n", "idle query");
+        test_assert!(spk_set("st,1,1")?.is_empty());
+
+        let flag = relay_flag(ZoneRelay::Relay1);
+        test_assert!(wait_until(Duration::from_millis(1_500), || StatusSignal::get() & flag != 0),
+            "AT+SPK zone never started");
+        // let Relays finish switching (see test_spk_start_after_stop)
+        System::delay_with_to_tick(Duration::from_millis(1_500));
+        test_assert!(StatusSignal::get() & DISBURSEMENT_MASK == flag, "zone not kept open or another zone started");
+        test_assert_eq!(spk_query()?, "1\r\n");
+
+        test_assert!(spk_set("sp")?.is_empty());
+        test_assert!(StatusSignal::get() & StatusFlag::DisbursementForcedStop as EventBits == 0,
+            "forced stop not acknowledged");
+        test_assert!(!disbursement_in_progress(), "relays still open after AT+SPK=sp");
+        test_assert_eq!(spk_query()?, "-1\r\n", "query after stop");
+        Ok(())
+    }))
+}
+
+fn test_spk_start_after_stop() -> Result<()> {
+    // After AT+SPK=sp the stopped zone must not hold the FIFO: a new
+    // start opens its zone right away
+    with_shared_restored(|| logged(|| {
+        for zone in ZoneController::shared().iter_mut() {
+            zone.status = Status::ACTIVE;
+        }
+        test_assert!(spk_set("st,1,1")?.is_empty());
+        let flag = relay_flag(ZoneRelay::Relay1);
+        test_assert!(wait_until(Duration::from_millis(1_500), || StatusSignal::get() & flag != 0),
+            "first zone never started");
+        // the flag goes up before Relays has switched: let the start finish,
+        // or the stop races it and the zone is simply skipped
+        System::delay_with_to_tick(Duration::from_millis(1_500));
+        test_assert!(StatusSignal::get() & flag != 0, "first zone not kept open");
+
+        spk_set("sp")?;
+
+        test_assert!(spk_set("st,2,1")?.is_empty());
+        let flag = relay_flag(ZoneRelay::Relay2);
+        test_assert!(wait_until(Duration::from_millis(2_500), || StatusSignal::get() & flag != 0),
+            "zone started after AT+SPK=sp never opened");
+        Ok(())
+    }))
+}
+
+fn test_spk_query_relays() -> Result<()> {
+    // One flag up: its index; none or more than one: -1. Flags are set
+    // directly, the thread is idle and leaves them alone
+    with_shared_restored(|| {
+        for (idx, relay) in RELAYS.into_iter().enumerate() {
+            StatusSignal::set(relay_flag(relay));
+            let body = spk_query();
+            StatusSignal::clear(DISBURSEMENT_MASK);
+            test_assert_eq!(body?, format!("{idx}\r\n"), "{relay:?}");
+        }
+
+        for (a, b) in [(ZoneRelay::Relay0, ZoneRelay::Relay1), (ZoneRelay::Relay0, ZoneRelay::Relay3), (ZoneRelay::Relay2, ZoneRelay::Relay3)] {
+            StatusSignal::set(relay_flag(a) | relay_flag(b));
+            let body = spk_query();
+            StatusSignal::clear(DISBURSEMENT_MASK);
+            test_assert_eq!(body?, "-1\r\n", "{a:?} + {b:?}");
+        }
+        Ok(())
+    })
+}
+
 pub(in crate::apps) fn run_all_tests(stats: &mut TestStats) {
     run_tests!(TAG, stats;
         test_status_conversion,
@@ -528,6 +687,15 @@ pub(in crate::apps) fn run_all_tests(stats: &mut TestStats) {
         test_forced_stop,
         test_check_rearms_schedule,
         test_check_waters_active_zone,
+        test_spk_test_form,
+        test_spk_exec_not_supported,
+        test_spk_set_requires_login,
+        test_spk_set_invalid,
+        test_spk_start_inactive_zone,
+        test_spk_start_zero_minutes,
+        test_spk_start_query_stop,
+        test_spk_start_after_stop,
+        test_spk_query_relays,
     );
 
     super::zone::tests::run_all_tests(stats);

@@ -18,6 +18,9 @@
  *
  ***************************************************************************/
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU8, Ordering};
 use osal_rs::os::{Mutex, MutexFn, RawMutex, RawMutexGuard, System, SystemFn};
@@ -141,8 +144,14 @@ impl OnWifiChangeStatus for Wifi {
                 }
                 
             },
-            Disconnected | Resetting => log_info!(APP_TAG, "Disconnected"),
-            Error => log_info!(APP_TAG, "Error")
+            Disconnected | Resetting => {
+                StatusSignal::clear(StatusFlag::WifiReady.into());
+                log_info!(APP_TAG, "Disconnected")
+            }
+            Error => {
+                StatusSignal::clear(StatusFlag::WifiReady.into());
+                log_info!(APP_TAG, "Error")
+            }
         };
         Ok(())
     }

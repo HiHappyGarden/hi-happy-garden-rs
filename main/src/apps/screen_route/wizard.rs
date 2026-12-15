@@ -18,6 +18,9 @@
  *
  ***************************************************************************/
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use osal_rs::os::{Mutex, MutexFn};
@@ -255,15 +258,10 @@ impl ScreenWizard {
             Answer::Pending => Ok(Nav::Stay),
             Answer::Confirmed(answer) => {
                 match answer {
-                    ScreenParam::Check(check) => {
-                        if check {
-                            config_get!(self.config).get_daylight_saving_time().set_enabled(check);
-                            self.save(rtc)?;
-                            return Ok(Nav::Replace{ id: Self::id(), screen: Box::new(ScreenMenu::new())})
-                        } else {
-                            set_state(self, display_signal, FSMState::Date);
-                        }
-                        Ok(Nav::Stay)
+                    // Last step: the wizard ends whatever the DST answer
+                    ScreenParam::Check(_) => {
+                        self.save(rtc)?;
+                        Ok(Nav::Replace{ id: ScreenMenu::id(), screen: Box::new(ScreenMenu::new())})
                     }
                     _ => Err(Error::InvalidType),
                 }
@@ -309,7 +307,7 @@ impl ScreenWizard {
             let DateTime{hour, minute, second, ..} = self.time.get_value()?;
             let date_time = DateTime::new(year, month, wday, mday, hour, minute, second)?;
 
-            rtc.lock()?.set_timestamp(date_time.to_timestamp())?;
+            rtc.lock()?.set_timestamp(date_time.to_timestamp_from_locale())?;
         }
 
         let enable_dst = self.enable_dst.get_value().unwrap_or_default();

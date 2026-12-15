@@ -95,32 +95,31 @@ const COLOR_OFF: Color = Color::new(0, 0, 0);
                 let error = Error.check_signal(status);
 
 
-                let mut disbursement_permitted = false;
-                match (system_ready, wifi_ready, disbursement_active, error) {
+                let disbursement_permitted = match (system_ready, wifi_ready, disbursement_active, error) {
 
                     (_, _, _, true) => {
-                        disbursement_permitted = false;
                         blink_led!(rgb_led, COLOR_RED);
+                        false
                     }
                     (_, _, true, _) => {
-                        disbursement_permitted = true;
                         blink_led!(rgb_led, COLOR_BLUE);
+                        true
                     }
                     (true, false, ..) => {
-                        disbursement_permitted = false;
                         blink_led!(rgb_led, COLOR_YELLOW);
+                        false
                     }
                     (true, ..) => {
-                        disbursement_permitted = false;
                         rgb_led.set_color(&COLOR_GREEN);
                         TIMER.store(0, Ordering::SeqCst);
+                        false
                     }
                     _ => {
-                        disbursement_permitted = false;
                         //println!(r#"WiFi not ready, blinking orange LED"#);
                         blink_led!(rgb_led, COLOR_ORANGE);
+                        false
                     }
-                }
+                };
 
                 if disbursement_permitted {
                     // sync the disbursement text blink with the LED: Disbursement is a level

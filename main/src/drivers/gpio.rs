@@ -42,10 +42,10 @@ const APP_TAG: &str = "GPIO";
 
 //// Interrupt Configuration ////
 
-pub type InterruptCallback = extern "C" fn();
+pub(in crate::drivers) type InterruptCallback = extern "C" fn();
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum InterruptType
+pub(in crate::drivers) enum InterruptType
 {
 	RisingEdge,
 	FallingEdge,
@@ -57,7 +57,7 @@ pub enum InterruptType
 //// GPIO ////
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum GpioInputType
+pub(in crate::drivers) enum GpioInputType
 {
 	NoPull,
 	PullUp,
@@ -65,14 +65,14 @@ pub enum GpioInputType
 }
 
 #[derive(Clone, Debug)]
-pub struct InterruptConfig {
-    pub irq_type: InterruptType,
-    pub enable: bool,
-    pub callback: InterruptCallback,
+pub(in crate::drivers) struct InterruptConfig {
+    pub(in crate::drivers) irq_type: InterruptType,
+    pub(in crate::drivers) enable: bool,
+    pub(in crate::drivers) callback: InterruptCallback,
 }
 
 impl InterruptConfig {
-    pub const fn new(
+    pub(in crate::drivers) const fn new(
         irq_type: InterruptType,
         enable: bool,
         callback: InterruptCallback,
@@ -85,10 +85,10 @@ impl InterruptConfig {
     }   
 }
 
-pub type GpioPeripheralData = Arc<dyn Any + Send + Sync>;
+pub(in crate::drivers) type GpioPeripheralData = Arc<dyn Any + Send + Sync>;
 
 #[derive(Clone, Debug)]
-pub enum GpioType {
+pub(in crate::drivers) enum GpioType {
     NotInitialized,
     Input(Option<Ptr>, u32, GpioInputType, u32), //base, pin, gpioInputType, default value
     InputAnalog(Option<Ptr>, u32, u32, u32), //base, pin, channel, rank
@@ -131,7 +131,7 @@ unsafe impl Sync for GpioFn {}
 // GPIO_CONFIGS, so a per-instance mutex would not provide mutual exclusion.
 static MUTEX: OnceBox<RawMutex> = OnceBox::new();
 
-pub struct Gpio<const GPIO_CONFIG_SIZE: usize> {
+pub(in crate::drivers) struct Gpio<const GPIO_CONFIG_SIZE: usize> {
     configs: &'static mut GpioConfigs<'static, GPIO_CONFIG_SIZE>,
 }
 
@@ -241,7 +241,7 @@ impl<const GPIO_CONFIG_SIZE: usize> Deinitializable for Gpio<GPIO_CONFIG_SIZE> {
 
 
 impl Gpio<{GPIO_CONFIG_SIZE}> {
-    pub fn shared() -> Self {
+    pub(in crate::drivers) fn shared() -> Self {
 
         // First call happens during single-threaded hardware init,
         // before any other task can contend on the mutex creation.
@@ -256,7 +256,7 @@ impl Gpio<{GPIO_CONFIG_SIZE}> {
 impl<const GPIO_CONFIG_SIZE: usize> Gpio<GPIO_CONFIG_SIZE> {
 
 
-    pub fn write(&self, name: &dyn AsSyncStr, state: u32) -> OsalRsBool {
+    pub(in crate::drivers) fn write(&self, name: &dyn AsSyncStr, state: u32) -> OsalRsBool {
         let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap());
 
         if let Some(config) = &self.configs[name] {
@@ -277,7 +277,7 @@ impl<const GPIO_CONFIG_SIZE: usize> Gpio<GPIO_CONFIG_SIZE> {
 
     }
 
-    pub fn read(&self, name: &dyn AsSyncStr) -> Result<u32> {
+    pub(in crate::drivers) fn read(&self, name: &dyn AsSyncStr) -> Result<u32> {
         let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap());
 
         if let Some(config) = &self.configs[name] {
@@ -304,7 +304,7 @@ impl<const GPIO_CONFIG_SIZE: usize> Gpio<GPIO_CONFIG_SIZE> {
 
     }
 
-    pub fn set_pwm(&self, name: &dyn AsSyncStr, pwm_duty_cycle: u16) -> OsalRsBool {
+    pub(in crate::drivers) fn set_pwm(&self, name: &dyn AsSyncStr, pwm_duty_cycle: u16) -> OsalRsBool {
         let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap());
 
         if let Some(config) = &self.configs[name] {
@@ -325,7 +325,7 @@ impl<const GPIO_CONFIG_SIZE: usize> Gpio<GPIO_CONFIG_SIZE> {
 
     }
 
-    pub fn set_interrupt(
+    pub(in crate::drivers) fn set_interrupt(
         &mut self, 
         name: &dyn AsSyncStr,
         irq_type: InterruptType,
@@ -361,7 +361,7 @@ impl<const GPIO_CONFIG_SIZE: usize> Gpio<GPIO_CONFIG_SIZE> {
 
     }
 
-    pub fn enable_interrupt(&mut self, name: &dyn AsSyncStr, enable: bool) -> OsalRsBool {
+    pub(in crate::drivers) fn enable_interrupt(&mut self, name: &dyn AsSyncStr, enable: bool) -> OsalRsBool {
         let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap());
 
         if let Some(config) = &mut self.configs[name] {
@@ -405,10 +405,10 @@ impl<const GPIO_CONFIG_SIZE: usize> Gpio<GPIO_CONFIG_SIZE> {
 // //// GPIO Configuration ////
 
 #[derive(Clone)]
-pub struct GpioConfig<'a> {
+pub(in crate::drivers) struct GpioConfig<'a> {
     name : &'a dyn AsSyncStr,
     io_type: GpioType,
-    pub irq: Option<InterruptConfig>,
+    pub(in crate::drivers) irq: Option<InterruptConfig>,
 } 
 
 unsafe impl Sync for GpioConfig<'_> {}
@@ -433,7 +433,7 @@ impl Default for GpioConfig<'_> {
 
 impl<'a> GpioConfig<'a> {
     
-    pub const fn new (
+    pub(in crate::drivers) const fn new (
         name : &'a dyn AsSyncStr,
         io_type: GpioType,
     ) -> Self {
@@ -446,12 +446,12 @@ impl<'a> GpioConfig<'a> {
     }
 
     #[inline]
-    pub fn get_io_type(&self) -> GpioType {
+    pub(in crate::drivers) fn get_io_type(&self) -> GpioType {
         self.io_type.clone()
     }
 
     #[inline]
-    pub fn get_name(&self) -> &str {
+    pub(in crate::drivers) fn get_name(&self) -> &str {
         self.name.as_str()
     }
 }
@@ -459,7 +459,7 @@ impl<'a> GpioConfig<'a> {
 //// GPIO Configuration Constainer ////
 
 #[derive(Clone)]
-pub struct GpioConfigs<'a, const GPIO_CONFIG_SIZE: usize> {
+pub(in crate::drivers) struct GpioConfigs<'a, const GPIO_CONFIG_SIZE: usize> {
     array: [Option<GpioConfig<'a>>; GPIO_CONFIG_SIZE],
     index: isize,
 }
@@ -520,14 +520,14 @@ impl<'a, const GPIO_CONFIG_SIZE: usize> IndexMut<&dyn AsSyncStr> for GpioConfigs
 
 impl<'a, const GPIO_CONFIG_SIZE: usize> GpioConfigs<'a, GPIO_CONFIG_SIZE> {
 
-    pub const fn new() -> Self {
+    pub(in crate::drivers) const fn new() -> Self {
         Self{
             array: [const { None }; GPIO_CONFIG_SIZE],
             index: 0,
         }
     }
 
-    pub const fn new_with_array(array: [Option<GpioConfig<'a>>; GPIO_CONFIG_SIZE]) -> Self {
+    pub(in crate::drivers) const fn new_with_array(array: [Option<GpioConfig<'a>>; GPIO_CONFIG_SIZE]) -> Self {
         let index = array.len();
         let index = if index > GPIO_CONFIG_SIZE { GPIO_CONFIG_SIZE } else { index };
         let index = index as isize - 1;
@@ -538,7 +538,7 @@ impl<'a, const GPIO_CONFIG_SIZE: usize> GpioConfigs<'a, GPIO_CONFIG_SIZE> {
         }
     }
 
-    pub fn push(&mut self, config: GpioConfig<'a>) -> Result<&'a str> {
+    pub(in crate::drivers) fn push(&mut self, config: GpioConfig<'a>) -> Result<&'a str> {
 
         if self.index >= GPIO_CONFIG_SIZE as isize {
             return Err(Error::OutOfIndex)
@@ -562,7 +562,7 @@ impl<'a, const GPIO_CONFIG_SIZE: usize> GpioConfigs<'a, GPIO_CONFIG_SIZE> {
 
 
     #[inline]
-    pub fn idx(&self) -> usize {
+    pub(in crate::drivers) fn idx(&self) -> usize {
         if self.index < 0 {
             0usize
         } else {    

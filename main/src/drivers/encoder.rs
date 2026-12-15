@@ -70,6 +70,22 @@ pub struct Encoder {
     thread_started: AtomicBool,
 }
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
+/// Direction of one quadrature edge, phases as `(CCW << 1) | CW`:
+/// +1 clockwise, -1 counter-clockwise, 0 for no change or a skipped state.
+///
+/// Clockwise sequence:  00 -> 01 -> 11 -> 10 -> 00
+/// Counter-clockwise:   00 -> 10 -> 11 -> 01 -> 00
+const fn quadrature_delta(last_state: u8, current_state: u8) -> i8 {
+    match (last_state, current_state) {
+        (0b00, 0b01) | (0b01, 0b11) | (0b11, 0b10) | (0b10, 0b00) => 1,
+        (0b00, 0b10) | (0b10, 0b11) | (0b11, 0b01) | (0b01, 0b00) => -1,
+        _ => 0,
+    }
+}
+
 extern "C" fn encoder_button_isr() {
     let Some(encoder_events) = EVENT_HANDLER.get() else { return };
 
@@ -262,17 +278,7 @@ impl SetRotatableAndClickable<'static> for Encoder {
                     let current_state =    ((ccw_pin & 1) << 1) | (cw_pin & 1);
                     
                     
-                    // Decode direction using state transition table
-                    // Clockwise sequence:  00 -> 01 -> 11 -> 10 -> 00
-                    // Counter-clockwise:   00 -> 10 -> 11 -> 01 -> 00
-                    let transition_delta: i8 = match (last_state, current_state as u8) {
-                        // Clockwise transitions
-                        (0b00, 0b01) | (0b01, 0b11) | (0b11, 0b10) | (0b10, 0b00) => 1,
-                        // Counter-clockwise transitions
-                        (0b00, 0b10) | (0b10, 0b11) | (0b11, 0b01) | (0b01, 0b00) => -1,
-                        // Invalid or no change
-                        _ => 0,
-                    };
+                    let transition_delta = quadrature_delta(last_state, current_state as u8);
 
                     last_state = current_state as u8;
 

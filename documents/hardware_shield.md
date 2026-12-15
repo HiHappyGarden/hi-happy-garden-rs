@@ -317,6 +317,100 @@ Regole:
 - L'avviso di circuito aperto deve tenere conto di MV, che passa dallo stesso sensore: va
   confrontato con la corrente misurata con solo K5 acceso.
 
+### 7.1 Sequenze di comando e lettura dei segnali
+
+Guida per il firmware che implementa le regole del §7. Le polarità vengono da `GPIO_CONFIGS`
+(`main/src/drivers/pico/gpio.rs`) e dal §6. Le soglie in conteggi ADC sono calcolate dai valori
+nominali dei §5.3–5.5 e vanno **tarate sul banco**. Le scelte non previste dal §7 sono segnate
+come **[proposta]**.
+
+#### Segnali
+
+| Segnale | GPIO | Lettura firmware | A riposo | Attivo | Note |
+|---|---|---|---|---|---|
+| `RelayMaster` (K5) | GP4, uscita | `Gpio::shared().write(&RelayMaster, 1/0)` | 0 = aperto | 1 = alimenta il bus valvole e l'uscita MV | Senza K5 nessuna zona riceve tensione |
+| `Relay0..3` (K1–K4) | GP6–9, uscita | `write(&RelayN, 1/0)` | 0 | 1 = contatto chiuso | Attivi alti |
+| `RelayFb0..3` | GP10, 11, 12, 22 | `read(&RelayFbN)? → u32` | **1** (pull-up 10 kΩ) | **0 = tensione presente sull'uscita della zona** | Attivo basso. Filtro RC da circa 10 ms: aspettare circa 100 ms prima di fidarsi della lettura |
+| `OcFault` | GP27 | `read(&OcFault)?` oppure `set_interrupt(&OcFault, FallingEdge, true, isr)` | **1** | **0 = corto** (più di circa 1,5 A di picco) | Attivo basso, comparatore hardware: interviene prima dell'ADC |
+| `ValveCurrent` | GP26 / ADC0 | `read(&ValveCurrent)? → 0..4095` | circa **2048** (offset, 0 A) | oscilla attorno all'offset a 50 Hz | Va campionato per circa 100 ms per calcolare il valore efficace (RMS) |
+| `SupplySense` | GP28 / ADC2 | `read(&SupplySense)? → 0..4095` | circa **3200** (DC bus a 34 V) | sotto soglia = 24 V assenti | Partitore 100 kΩ / 8,2 kΩ |
+
+#### Conversione dei valori ADC
+
+Ipotesi: ADC a 12 bit con riferimento 3,3 V, quindi 1 LSB vale 0,806 mV.
+
+**Corrente (`ValveCurrent`).** L'ACS724 ±5 A dà 400 mV/A; con il partitore ×0,66 la sensibilità
+diventa **264 mV/A, cioè circa 328 conteggi/A**. Il centro è a 1,65 V (circa 2048 conteggi) e il
+campo utile va da circa 410 a 3686 conteggi (±5 A).
+
+| Corrente RMS | Conteggi RMS (offset sottratto) |
+|---|---|
+| 50 mA (soglia del circuito aperto) | circa **16** |
+| 0,2–0,3 A (una valvola, mantenimento) | circa 66–98 |
+| 0,6 A (zona più MV) | circa 197 |
+| 1 A (soglia del corto) | circa **328** |
+
+**Tensione (`SupplySense`).** Il partitore ha rapporto 0,0758, quindi circa **94 conteggi per
+volt** di DC bus.
+
+| DC bus | Conteggi |
+|---|---|
+| 34 V nominali | circa 3200 |
+| 20 V (ingresso minimo di progetto del buck, §4.1): soglia **[proposta]** | circa **1880** |
+| oltre 43,5 V | satura a 4095 (clamp verso 3V3) |
+
+#### Accensione di una zona (esempio: Relay0)
+
+| # | Azione | Attesa | Verifica | Se fallisce |
+|---|---|---|---|---|
+| 0 | **Calibrazione dell'offset**, con tutti i relè aperti | campionamento di 100 ms | La media di `ValveCurrent` è l'offset (circa 2048); l'RMS attorno all'offset è circa 0 | RMS sopra circa 16 conteggi a riposo: **relè incollato**. Aprire K5, errore critico |
+| 1 | Controlli preliminari | – | `SupplySense` ≥ soglia, `OcFault` = 1, tutti i `RelayFbN` = 1 | 24 V assenti: partenza sospesa, nessuna zona in guasto. `OcFault` = 0: non partire |
+| 2 | **`RelayMaster` = 1** | circa 100 ms | Tutti i `RelayFbN` **ancora a 1** (K5 da solo non alimenta nessuna zona). Salvare la corrente RMS, che è solo quella di MV, come base per il controllo di circuito aperto | Un `RelayFbN` = 0: **zona N incollata**. `RelayMaster` = 0, errore critico, irrigazione sospesa |
+| 3 | **`Relay0` = 1** | circa 100 ms (antirimbalzo del feedback) | `RelayFb0` = **0**; gli altri `RelayFbN` = 1 | `RelayFb0` = 1: **il relè non chiude** (o il contatto è bruciato). `Relay0` = 0, zona in guasto, si passa alla successiva |
+| 4 | Fine dello spunto | 150–300 ms dal passo 3 | RMS della corrente, meno la base di MV, tra circa 16 e circa 328 conteggi | Oltre circa 328: **corto**. `Relay0` = 0 e `RelayMaster` = 0, guasto bloccante, si passa alla zona successiva. Sotto circa 16: **circuito aperto**, solo un avviso, l'irrigazione continua |
+| 5 | Durante l'irrigazione (polling periodico più l'interrupt) | ogni ciclo | `OcFault` = 1, `RelayFb0` = 0, RMS nella finestra, `SupplySense` sopra soglia | Come ai passi 3 e 4. Con `SupplySense` basso il feedback cade da solo: **non** è un guasto del relè |
+
+#### Spegnimento e cambio di zona
+
+| # | Azione | Attesa | Verifica | Se fallisce |
+|---|---|---|---|---|
+| 1 | **`Relay0` = 0**, K5 resta acceso | circa 100 ms | `RelayFb0` = **1** | Ancora a 0: **relè incollato**. `RelayMaster` = 0 subito, errore critico |
+| 2a | C'è un'altra zona da irrigare | – | Si riparte dal passo 3 dell'accensione; K5 resta acceso | – |
+| 2b | È l'ultima zona: **`RelayMaster` = 0** | circa 100 ms | Corrente RMS circa 0 | Corrente ancora presente: **K5 incollato**, errore critico (non c'è altro modo di togliere tensione alle valvole) |
+
+Si spegne la zona prima di accendere la successiva, come fa già `Sprinkler::step`. Così una
+zona incollata viene rilevata al passo 1, mentre K5 alimenta ancora il bus.
+
+#### Eventi asincroni
+
+| Evento | Rilevamento | Reazione |
+|---|---|---|
+| **Corto** | ISR sul fronte di discesa di `OcFault`. Nella ISR solo `set_from_isr` su un EventGroup, nessun I/O | Nel task: zona e K5 a 0, guasto bloccante (serve il reset manuale), si passa alla zona successiva. Ha priorità sugli altri guasti |
+| **24 V assenti** | `SupplySense` sotto soglia, in polling (per esempio ogni secondo) | Partenze sospese; i feedback a 1 non sono un guasto del relè |
+| **Relè incollato a riposo** **[proposta]** | Periodicamente, con tutto spento: corrente RMS circa 0 | Con K5 aperto un relè di zona incollato **non si vede dal feedback**, perché il bus non è alimentato: lo rileva il passo 2 dell'accensione |
+| **K5 incollato** **[proposta, opzionale]** | All'avvio, con K5 = 0: accendere una zona per circa 100 ms e verificare che il suo `RelayFbN` resti a 1 | `RelayFbN` = 0: K5 incollato. Il controllo apre per un attimo la valvola di quella zona |
+
+#### Stato del firmware (2026-12-02)
+
+- `Relays::set_relay_state` (`main/src/drivers/relays.rs`) ignora il risultato della `write` e
+  restituisce `False` per `RelayMaster`.
+- `turn_off_all_relays` (`main/src/traits/relays.rs`), usata da `Relays::init`, non spegne
+  `RelayMaster`.
+- `Sprinkler::set_relay` (`main/src/apps/sprinkler.rs`) scrive direttamente sul GPIO della zona,
+  senza passare da `Relays`, e non comanda mai K5: sullo shield nessuna zona riceverebbe
+  tensione.
+- `RelayFb*` e `OcFault` sono configurati `NoPull` perché il pull-up è sullo shield. Sulla scheda
+  di sviluppo (modulo relè, senza shield) questi pin restano flottanti e leggono valori casuali:
+  per lavorarci prima dello shield va abilitato il pull-up interno.
+- Emulatore: il lato valvole dello shield è un modello (`main/src/drivers/emulator/shield.rs`)
+  che reagisce ai relè. Una zona è viva solo con K5 chiuso, il suo relè chiuso e `SupplySense`
+  ≥ 1880; `SupplySense` vale 3200 se non impostato. `ValveCurrent` è una sinusoide a 50 Hz
+  attorno a 2048, con 300 mA per valvola e per MV (spunto ×2,5 per 150 ms). I guasti del §7 si
+  iniettano per carico dal control socket: `fault <master|1-4> short|open|noclose|welded|none`,
+  `load`, `supply on|off`, `shield reset`; `fb`, `valve` e `oc` restano come forzature manuali.
+  `scripts/hhg-emulator-cli.sh scenario <nome> [zona]` applica gli scenari già pronti
+  (`scenario list`).
+
 ## 8. Lavoro firmware necessario
 
 - **GPIO:** aggiungere a `GpioPeripheral` e a `GPIO_CONFIGS` (`main/src/drivers/pico/gpio.rs`)
@@ -433,16 +527,47 @@ a 2 strati, fori M3 negli angoli.
    VALVE_COM.
 2. **Regole del fornitore:** piste minime da 0,2 mm e isolamento di 0,2 mm sui segnali, da
    confrontare con le regole del fornitore scelto.
-3. **Contenitore e fori di fissaggio** (§10): se cambiano dimensioni o posizione dei fori,
-   piazzamento e sbroglio vanno rifatti (rigenerando con gli script).
+3. **Contenitore e fori di fissaggio:** la scatola scelta (§9.1) accoglie lo shield così com'è
+   (150 × 110 mm, fori M3 a 142 × 102 mm) su un pannello interno, quindi piazzamento e sbroglio
+   non cambiano.
+
+### 9.1 Contenitore (bozza 3D)
+
+Il modello è generato da `hardware/enclosure/scripts/gen_enclosure.py` (CadQuery, da installare
+con `pip install cadquery`). Lo script scrive in `hardware/enclosure/3d/` lo STEP dell'insieme,
+uno STEP per parte e tre render con lo shield montato; con `--with-shield-step` scrive anche lo
+STEP con lo shield dentro (circa 60 MB). Stampa le distanze di controllo ed esce con errore se
+c'è un'interferenza.
+
+| Parte | Componente standard | Note |
+|---|---|---|
+| Scatola | Hammond **1554V2GY**, policarbonato RAL 7035 | 240 × 160 × 90,5 mm (base 70,5 + coperchio 20), interno 232,26 × 148,26 × 83,5 mm; IP66, UL Type 4/4X (disegno 1554V, rev. 28.02.2020) |
+| Pannello interno | Hammond **1554VPL**, acciaio zincato 16 ga | 231,47 × 146,74 × 1,63 mm, sugli inserti M3 della scatola (201,5 × 127 mm); vi si forano i 4 fori dello shield |
+| Distanziali | 4 × esagonale M3 × 10 mm F/F | lo shield sta 10 mm sopra il pannello |
+| Pulsante Btn (GP18) | ONPOW **GQ16F-10/J/S**, acciaio inox, 1NO momentaneo | foro Ø16 mm, M16×1, ghiera Ø18 mm sporgente 1,5 mm, 17,5 mm dietro il pannello, pannello fino a 6 mm; IP65, IK08 |
+| Pressacavi | M20 (valvole) e M16 (24 VAC) | nella parete inferiore, davanti a J2 e J1; fori da Ø20,5 e Ø16,5 mm da confermare sul datasheet del pressacavo |
+
+- **Orientamento:** a parete, con i pressacavi in basso. Lo shield è ruotato di 180°, così i
+  morsetti guardano i pressacavi; tra il bordo del PCB e la parete restano 25 mm per i fili.
+- **Quote di controllo:** reofori a 8 mm dal pannello; 48 mm liberi tra il componente più alto
+  (la Pico sugli zoccoli, 17,9 mm) e il coperchio, per la futura scheda del pannello fissata al
+  coperchio; il fondo del pulsante resta 33 mm sopra lo shield.
+- **Semplificazioni:** la scatola è modellata dalle quote esterne e interne del disegno, senza
+  nervature, guide per schede, alette DIN e sede della guarnizione. Valori non riportati sul
+  disegno, segnati ASSUMED nello script: spessore del fondo (4 mm) e del coperchio (3 mm),
+  altezza delle torrette M3 (6 mm, letta dalla sezione A-A), diametro delle torrette, raggio
+  degli spigoli, spessore del dado del pulsante. Per la verifica finale sostituire la scatola
+  con lo STEP ufficiale Hammond.
+- **Da fare:** fori per display, encoder e LED RGB nel coperchio, insieme alla scheda del
+  pannello (§5.7); valvola di sfiato anticondensa, utile per una scatola stagna all'esterno.
 
 ## 10. Punti aperti
 
-- Revisione a vista dello sbroglio (elenco in «Punti aperti dello sbroglio», §9), dopo aver
-  fissato contenitore e posizione dei fori.
+- Revisione a vista dello sbroglio (elenco in «Punti aperti dello sbroglio», §9).
 - Scelta dei componenti reali del buck (L1 33 µH con Isat adeguata, C7/C8 con derating
   verificato) e verifica sul banco della stabilità (§4.1).
 - Scelta finale dei componenti: taglia dei PTC e del trasformatore, valori finali delle soglie.
 - Progetto della scheda del pannello (connettore 2×6 del §5.7).
-- Contenitore, dimensioni del PCB e posizione dei fori di fissaggio.
+- Contenitore: verifica del modello (§9.1) con lo STEP ufficiale Hammond; scelta dei
+  pressacavi; fori del pannello frontale.
 - Verifica del bilancio del 5 V con una misura reale della Pico 2 W con WiFi attivo.

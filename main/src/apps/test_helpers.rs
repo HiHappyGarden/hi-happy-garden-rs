@@ -27,8 +27,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use at_parser_rs::{AtError, AtResult};
-use osal_rs::os::{Mutex, MutexFn};
-use osal_rs::os::types::EventBits;
+use osal_rs::os::{Mutex, MutexFn, System, SystemFn};
+use osal_rs::os::types::{EventBits, TickType};
 use osal_rs::utils::{Error, Result};
 use osal_rs_serde::{Deserialize, Serialize};
 
@@ -41,6 +41,7 @@ use crate::apps::signals::status::{StatusFlag, StatusSignal};
 use crate::apps::sprinkler::Sprinkler;
 use crate::traits::lcd_display::{LCDDisplayFn, LCDWriteMode};
 use crate::traits::rtc::RTC;
+use crate::traits::screen::{Nav, ScreenRoute, ScreenRouteCtx};
 use crate::traits::signal::Signal;
 use crate::traits::state::Initializable;
 use crate::apps::config::config_shared;
@@ -273,4 +274,81 @@ pub(in crate::apps) fn to_json<T: Serialize>(value: &T) -> Result<String> {
 /// `cjson_binding::from_json` with the error converted for `?` in tests.
 pub(in crate::apps) fn from_json<T: Deserialize + Default>(json: &str) -> Result<T> {
     cjson_binding::from_json(&String::from(json)).map_err(|e| Error::UnhandledOwned(format!("from_json: {e}")))
+}
+
+/// Runs `test`, then puts back the whole configuration as it was, applied
+/// and saved: screens under test write `/etc/config.json`.
+pub(in crate::apps) fn with_config_restored<R>(test: impl FnOnce() -> Result<R>) -> Result<R> {
+    let backup = *config_shared!();
+    let ret = test();
+    {
+        let mut config = config_shared!();
+        *config = backup;
+        config.apply_locale();
+        config.apply_daylight_saving_time();
+        config.apply_ntp();
+        config.apply_wifi();
+        config.apply_session();
+        config.save()?;
+    }
+    ret
+}
+
+/// Longer than the long press threshold of `Input` (300 ticks).
+pub(in crate::apps) const LONG_PRESS: TickType = 350;
+
+/// One frame of `screen` with the input `flag`, as the display task runs it.
+pub(in crate::apps) fn frame<S: ScreenRoute>(screen: &mut S, lcd: &mut MockLcd, rtc: &Arc<Mutex<dyn RTC + 'static>>, flag: DisplayFlag) -> Result<Nav> {
+    let mut display_signal = flag as EventBits;
+    let mut status_signal: EventBits = 0;
+    screen.renderize(&mut ScreenRouteCtx { lcd, display_signal: &mut display_signal, status_signal: &mut status_signal, rtc })
+}
+
+/// Long press of `pressed` then `released`: confirms (encoder) or leaves
+/// (button) an `Input`. Returns the answer of the release frame.
+fn long_press<S: ScreenRoute>(screen: &mut S, lcd: &mut MockLcd, rtc: &Arc<Mutex<dyn RTC + 'static>>, pressed: DisplayFlag, released: DisplayFlag) -> Result<Nav> {
+    frame(screen, lcd, rtc, DisplayFlag::None)?;
+    frame(screen, lcd, rtc, pressed)?;
+    System::delay(LONG_PRESS);
+    frame(screen, lcd, rtc, released)
+}
+
+/// Confirms the `Input` of the current step.
+pub(in crate::apps) fn confirm_input<S: ScreenRoute>(screen: &mut S, lcd: &mut MockLcd, rtc: &Arc<Mutex<dyn RTC + 'static>>) -> Result<Nav> {
+    long_press(screen, lcd, rtc, DisplayFlag::EncoderButtonPressed, DisplayFlag::EncoderButtonReleased)
+}
+
+/// Leaves the `Input` of the current step, whatever it holds.
+pub(in crate::apps) fn cancel_input<S: ScreenRoute>(screen: &mut S, lcd: &mut MockLcd, rtc: &Arc<Mutex<dyn RTC + 'static>>) -> Result<Nav> {
+    long_press(screen, lcd, rtc, DisplayFlag::ButtonPressed, DisplayFlag::ButtonReleased)
+}
+
+/// Types `text` (lowercase letters only) in the `Input` of the current
+/// step, from the blank its cursor rests on.
+pub(in crate::apps) fn type_text<S: ScreenRoute>(screen: &mut S, lcd: &mut MockLcd, rtc: &Arc<Mutex<dyn RTC + 'static>>, text: &str) -> Result<()> {
+    frame(screen, lcd, rtc, DisplayFlag::None)?;
+    for (i, c) in text.bytes().enumerate() {
+        if !c.is_ascii_lowercase() {
+            return Err(Error::InvalidType);
+        }
+        // Short press: the next char, on a new blank
+        if i > 0 {
+            frame(screen, lcd, rtc, DisplayFlag::EncoderButtonPressed)?;
+            frame(screen, lcd, rtc, DisplayFlag::EncoderButtonReleased)?;
+        }
+        // ' ' then 'a'..'z' in the char table of `Input`
+        for _ in 0..=(c - b'a') {
+            frame(screen, lcd, rtc, DisplayFlag::EncoderRotatedClockwise)?;
+        }
+    }
+    Ok(())
+}
+
+/// Confirms each field of the date or time editor of the current step.
+/// Returns the answer of the last frame.
+pub(in crate::apps) fn confirm_editor<S: ScreenRoute>(screen: &mut S, lcd: &mut MockLcd, rtc: &Arc<Mutex<dyn RTC + 'static>>) -> Result<Nav> {
+    frame(screen, lcd, rtc, DisplayFlag::None)?;
+    frame(screen, lcd, rtc, DisplayFlag::EncoderButtonReleased)?;
+    frame(screen, lcd, rtc, DisplayFlag::EncoderButtonReleased)?;
+    frame(screen, lcd, rtc, DisplayFlag::EncoderButtonReleased)
 }

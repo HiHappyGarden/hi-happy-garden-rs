@@ -24,11 +24,12 @@
 //!
 //! Nobody must touch the button or the encoder while these run.
 
+use core::str::FromStr;
 use core::time::Duration;
 
 use osal_rs::log_debug;
 use osal_rs::os::System;
-use osal_rs::utils::{Error, OsalRsBool, Result};
+use osal_rs::utils::{AsSyncStr, Error, OsalRsBool, Result};
 
 use super::Gpio;
 use crate::drivers::platform::GpioPeripheral;
@@ -54,6 +55,93 @@ fn test_adc_range() -> Result<()> {
         let raw = gpio.read(&GpioPeripheral::InternalTemp)?;
         test_assert!(raw > 0 && raw < 4_096, "ADC out of 12-bit range: {raw}");
     }
+    Ok(())
+}
+
+fn test_valve_current_adc() -> Result<()> {
+    let gpio = Gpio::shared();
+    for _ in 0..10 {
+        // No current sense on the board yet: GP26 floats, so only the 12-bit
+        // range is checked, not a value
+        let raw = gpio.read(&GpioPeripheral::ValveCurrent)?;
+        test_assert!(raw < 4_096, "ValveCurrent out of 12-bit range: {raw}");
+        log_debug!(TAG, "ValveCurrent raw: {raw}");
+
+        // Channel 0 must not stay selected for the next InternalTemp read
+        let temp = gpio.read(&GpioPeripheral::InternalTemp)?;
+        test_assert!(temp > 0 && temp < 4_096, "InternalTemp after ValveCurrent: {temp}");
+    }
+    // Analog input: writes are refused
+    test_assert_eq!(gpio.write(&GpioPeripheral::ValveCurrent, 1), OsalRsBool::False);
+    Ok(())
+}
+
+fn test_supply_sense_adc() -> Result<()> {
+    let gpio = Gpio::shared();
+    for _ in 0..10 {
+        // Without the shield GP28 floats: only the 12-bit range is checked
+        let raw = gpio.read(&GpioPeripheral::SupplySense)?;
+        test_assert!(raw < 4_096, "SupplySense out of 12-bit range: {raw}");
+        log_debug!(TAG, "SupplySense raw: {raw}");
+
+        // Channel 2 must not stay selected for the next InternalTemp read
+        let temp = gpio.read(&GpioPeripheral::InternalTemp)?;
+        test_assert!(temp > 0 && temp < 4_096, "InternalTemp after SupplySense: {temp}");
+    }
+    // Analog input: writes are refused
+    test_assert_eq!(gpio.write(&GpioPeripheral::SupplySense, 1), OsalRsBool::False);
+    Ok(())
+}
+
+fn test_oc_fault_input() -> Result<()> {
+    let gpio = Gpio::shared();
+    // No internal pull: the level depends on the shield (pull-up, high at
+    // rest) and is undefined without it, so only a valid digital read is checked
+    let level = gpio.read(&GpioPeripheral::OcFault)?;
+    test_assert!(level <= 1, "OcFault not a digital level: {level}");
+    log_debug!(TAG, "OcFault level: {level}");
+    // Input: writes are refused
+    test_assert_eq!(gpio.write(&GpioPeripheral::OcFault, 0), OsalRsBool::False);
+    Ok(())
+}
+
+fn test_master_relay() -> Result<()> {
+    // Same pulse as the zone relays: with the shield K5 clicks
+    let gpio = Gpio::shared();
+    test_assert_eq!(gpio.write(&GpioPeripheral::RelayMaster, 1), OsalRsBool::True);
+    System::delay_with_to_tick(Duration::from_millis(300));
+    test_assert_eq!(gpio.write(&GpioPeripheral::RelayMaster, 0), OsalRsBool::True);
+    // Output: it cannot be read back
+    test_assert!(gpio.read(&GpioPeripheral::RelayMaster).is_err());
+    Ok(())
+}
+
+fn test_relay_feedback_inputs() -> Result<()> {
+    let gpio = Gpio::shared();
+    // No internal pull: high at rest with the shield (external pull-up, all
+    // relays open), undefined without it, so only a valid digital read is checked
+    for feedback in [GpioPeripheral::RelayFb0, GpioPeripheral::RelayFb1, GpioPeripheral::RelayFb2, GpioPeripheral::RelayFb3] {
+        let level = gpio.read(&feedback)?;
+        test_assert!(level <= 1, "{feedback:?} not a digital level: {level}");
+        log_debug!(TAG, "{feedback:?} level: {level}");
+        test_assert_eq!(gpio.write(&feedback, 0), OsalRsBool::False);
+    }
+    Ok(())
+}
+
+fn test_peripheral_names() -> Result<()> {
+    use GpioPeripheral::*;
+    // Every peripheral of the pin map, plus NoUsed
+    let all = [
+        NoUsed, EncoderCCW, EncoderCW, EncoderBtn, Btn, LedRed, LedGreen, LedBlue, Cyw43Led, InternalTemp,
+        RelayMaster, Relay0, Relay1, Relay2, Relay3, RelayFb0, RelayFb1, RelayFb2, RelayFb3,
+        ValveCurrent, OcFault, SupplySense,
+    ];
+    for peripheral in all {
+        let parsed = GpioPeripheral::from_str(peripheral.as_str());
+        test_assert!(matches!(parsed, Ok(p) if p == peripheral), "{peripheral:?} does not parse back from {:?}", peripheral.as_str());
+    }
+    test_assert!(GpioPeripheral::from_str("Nope").is_err());
     Ok(())
 }
 
@@ -107,6 +195,12 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
     run_tests!(TAG, stats;
         test_buttons_idle,
         test_adc_range,
+        test_valve_current_adc,
+        test_supply_sense_adc,
+        test_oc_fault_input,
+        test_master_relay,
+        test_relay_feedback_inputs,
+        test_peripheral_names,
         test_temperature_conversion,
         test_temperature,
         test_wrong_io_type,

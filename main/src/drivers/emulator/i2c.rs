@@ -56,6 +56,21 @@ static BUSES: LazyLock<[Mutex<Bus>; BUS_COUNT]> = LazyLock::new(|| {
     ]
 });
 
+/// Runs `f` with the device at `addr` unplugged from bus `bus`, to exercise
+/// the firmware on a missing or dead chip, then plugs it back.
+#[cfg(feature = "tests")]
+pub(super) fn with_detached<R>(bus: usize, addr: u8, f: impl FnOnce() -> R) -> R {
+    let device = {
+        let mut devices = lock(&BUSES[bus]);
+        devices.iter().position(|(address, _)| *address == addr).map(|index| devices.remove(index))
+    };
+    let ret = f();
+    if let Some(device) = device {
+        lock(&BUSES[bus]).push(device);
+    }
+    ret
+}
+
 /// Stands in for the `i2c_inst_t` of the pico-sdk: only its address is used,
 /// as the handle the firmware passes back
 static INSTANCES: [u8; BUS_COUNT] = [0, 1];

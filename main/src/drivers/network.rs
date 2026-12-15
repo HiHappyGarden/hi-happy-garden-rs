@@ -26,6 +26,9 @@ use osal_rs::utils::{Bytes, Error, Result};
 use crate::drivers::plt::lwip::NETWORK_FN;
 use crate::traits::network::{IPV6_ADDR_LEN, IpAddress};
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 
 
 static mut NTP_SERVER: Bytes<64> = Bytes::new();
@@ -68,21 +71,39 @@ impl Display for IP4Addr {
 
 impl IpAddress for IP4Addr {}
 
+/// Parses `N` octets written as hex digit pairs, `:` separators ignored
+/// (e.g. `"c0:a8:01:0a"` or `"c0a8010a"`), first octet first.
+/// `InvalidQueueSize` on a wrong digit count, `InvalidType` on a non hex digit.
+#[allow(dead_code)]
+fn parse_hex_octets<const N: usize>(bytes: &mut Bytes<IPV6_ADDR_LEN>) -> Result<[u8; N]> {
+    bytes.replace(b":", b"")?;
+
+    let digits = bytes.as_raw_bytes();
+    if digits.len() != 2 * N {
+        return Err(Error::InvalidQueueSize);
+    }
+
+    let nibble = |digit: u8| -> Result<u8> {
+        match digit {
+            b'0'..=b'9' => Ok(digit - b'0'),
+            b'a'..=b'f' => Ok(digit - b'a' + 10),
+            b'A'..=b'F' => Ok(digit - b'A' + 10),
+            _ => Err(Error::InvalidType),
+        }
+    };
+
+    let mut octets = [0u8; N];
+    for (octet, pair) in octets.iter_mut().zip(digits.chunks_exact(2)) {
+        *octet = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+    }
+    Ok(octets)
+}
+
 #[allow(dead_code)]
 impl IP4Addr {
     pub fn from_bytes(bytes: &mut Bytes<IPV6_ADDR_LEN>) -> Result<Self> {
-        bytes.replace(b":", b"")?;
-
-        if bytes.len() != 8 {
-            return Err(Error::InvalidQueueSize);
-        }
-
-        let mut addr = 0u32;
-
-        for (i, &byte) in bytes.as_slice().iter().enumerate() {
-            addr |= (byte as u32) << (8 * (3 - i));
-        }
-        Ok(IP4Addr { addr })
+        // Memory order is network order, see the type doc
+        Ok(IP4Addr { addr: u32::from_ne_bytes(parse_hex_octets(bytes)?) })
     }
 }
 
@@ -118,18 +139,8 @@ impl IpAddress for IP6Addr {}
 #[allow(dead_code)]
 impl IP6Addr {
     pub fn from_bytes(bytes: &mut Bytes<IPV6_ADDR_LEN>) -> Result<Self> {
-        bytes.replace(b":", b"")?;
-
-        if bytes.len() != 32 {
-            return Err(Error::InvalidQueueSize);
-        }
-
-        let mut addr = 0u128;
-
-        for (i, &byte) in bytes.as_slice().iter().enumerate() {
-            addr |= (byte as u128) << (8 * (15 - i));
-        }
-        Ok(IP6Addr { addr })
+        // Same order as `Display`
+        Ok(IP6Addr { addr: u128::from_be_bytes(parse_hex_octets(bytes)?) })
     }
 }
 

@@ -25,6 +25,9 @@ use crate::traits::rx_tx::{OnReceive, SetTransmit};
 use crate::traits::state::Initializable;
 use crate::drivers::platform::{UART_FN, UART_CONFIG}; 
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 const APP_TAG: &str = "Uart";
 
 /// Receiver of the RX interrupt: set once, then read lock-free from the ISR

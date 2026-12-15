@@ -30,6 +30,7 @@
 //! ```text
 //! cargo run --no-default-features --features emulator,encryption --bin hhg-emulator -- --flash hhg-flash.bin
 //! cargo run --no-default-features --features emulator,encryption,tests --bin hhg-emulator
+//! cargo run --no-default-features --features emulator,encryption,tests --bin hhg-emulator -- --only RelaysTests
 //! ```
 
 use std::path::PathBuf;
@@ -37,6 +38,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 Usage: hhg-emulator [--flash <image>] [--control <socket> | --no-control] [--offline]
+                    [--only <patterns>]
 
 Options:
   --flash <image>     keep the flash partition in <image>, created blank if missing,
@@ -46,6 +48,9 @@ Options:
   --no-control        do not serve the control socket
   --offline           no WiFi access point in range (default: online, traffic goes
                       out through the host network)
+  --only <patterns>   tests build only: run just the tests whose Group::test_name
+                      contains one of the comma-separated patterns, case ignored
+                      (e.g. RelaysTests, shield, RelaysTests,EmulatorTests::test_oc)
   -h, --help          print this help";
 
 fn default_control_socket() -> PathBuf {
@@ -72,6 +77,19 @@ fn main() -> ExitCode {
                     flash_image = Some(value);
                 } else {
                     control = Some(PathBuf::from(value));
+                }
+            }
+            "--only" => {
+                let Some(patterns) = args.next() else {
+                    eprintln!("--only needs a value\n\n{USAGE}");
+                    return ExitCode::FAILURE;
+                };
+                #[cfg(feature = "tests")]
+                ::main::emulator::set_test_filter(&patterns);
+                #[cfg(not(feature = "tests"))]
+                {
+                    eprintln!("--only {patterns}: this build has no tests, add the tests feature");
+                    return ExitCode::FAILURE;
                 }
             }
             "--no-control" => control = None,

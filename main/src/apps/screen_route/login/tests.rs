@@ -25,19 +25,25 @@
 
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::sync::Arc;
 
 use at_parser_rs::Args;
 use at_parser_rs::context::AtContext;
-use osal_rs::os::types::EventBits;
+use osal_rs::os::{Mutex, System, SystemFn};
+use osal_rs::os::types::{EventBits, TickType};
 use osal_rs::utils::Result;
 
-use super::ScreenLogin;
+use super::{FSMState, ScreenLogin};
 use crate::apps::DISPLAY_INPUT_MAX_SIZE;
 use crate::apps::config::config_shared;
 use crate::apps::session::{Session, User};
+use crate::apps::signals::display::DisplayFlag::{
+    self, EncoderButtonPressed, EncoderButtonReleased, EncoderRotatedClockwise,
+};
 use crate::apps::signals::status::{StatusFlag, StatusSignal};
-use crate::apps::test_helpers::{TEST_EMAIL, TEST_PASSWORD, with_test_user};
-use crate::tests::{TestStats, run_tests, test_assert};
+use crate::apps::test_helpers::{MockLcd, TEST_EMAIL, TEST_PASSWORD, mock_rtc, with_draw_restored, with_test_user};
+use crate::tests::{TestStats, run_tests, test_assert, test_assert_eq};
+use crate::traits::rtc::RTC;
 use crate::traits::screen::{Nav, ScreenRoute, ScreenRouteCtx};
 use crate::traits::signal::Signal;
 
@@ -149,6 +155,47 @@ fn test_login_max_len() -> Result<()> {
     })
 }
 
+/// Row of the `Input` text (`display::commons::SECOND_ROW_Y`).
+const INPUT_ROW_Y: u8 = 45;
+
+/// Longer than the long press threshold of `Input` (300 ticks).
+const LONG_PRESS: TickType = 350;
+
+fn frame(screen: &mut ScreenLogin, lcd: &mut MockLcd, rtc: &Arc<Mutex<dyn RTC + 'static>>, flag: DisplayFlag) -> Result<Nav> {
+    let mut display_signal = flag as EventBits;
+    let mut status_signal: EventBits = 0;
+    screen.renderize(&mut ScreenRouteCtx { lcd, display_signal: &mut display_signal, status_signal: &mut status_signal, rtc })
+}
+
+/// The password typed on the display is masked: only the char under the
+/// cursor is in clear, the ones already entered show as `*`.
+fn test_login_password_masked() -> Result<()> {
+    with_draw_restored(|| {
+        let mut lcd = MockLcd::new();
+        let rtc = mock_rtc(0);
+        let mut screen = new_screen();
+
+        // Empty email, confirmed with a long press
+        frame(&mut screen, &mut lcd, &rtc, DisplayFlag::None)?;
+        frame(&mut screen, &mut lcd, &rtc, EncoderButtonPressed)?;
+        System::delay(LONG_PRESS);
+        frame(&mut screen, &mut lcd, &rtc, EncoderButtonReleased)?;
+        test_assert!(screen.fsm_state == FSMState::EmailPasswd, "email not confirmed");
+
+        for flag in [
+            DisplayFlag::None,
+            EncoderRotatedClockwise,    // ' ' -> 'a'
+            EncoderButtonPressed,       // short press: next char
+            EncoderButtonReleased,
+            EncoderRotatedClockwise,    // ' ' -> 'a'
+        ] {
+            frame(&mut screen, &mut lcd, &rtc, flag)?;
+        }
+        test_assert_eq!(lcd.last_text_at(INPUT_ROW_Y), "*a", "password not masked");
+        Ok(())
+    })
+}
+
 pub(in crate::apps) fn run_all_tests(stats: &mut TestStats) {
     run_tests!(TAG, stats;
         test_login_wizard_user,
@@ -156,5 +203,6 @@ pub(in crate::apps) fn run_all_tests(stats: &mut TestStats) {
         test_login_empty_password,
         test_login_special_chars,
         test_login_max_len,
+        test_login_password_masked,
     );
 }

@@ -198,6 +198,37 @@ fn test_timezone() -> Result<()> {
     })
 }
 
+/// A local time typed in by the user goes back to the UTC timestamp it was
+/// shown for, in and out of DST, with positive and negative timezones.
+fn test_to_timestamp_from_locale() -> Result<()> {
+    with_locale_reset(|| {
+        set_eu_locale();
+        for ts in [
+            1_718_712_000, // 2024-06-18 12:00 UTC, CEST
+            1_705_579_200, // 2024-01-18 12:00 UTC, CET
+            1_711_846_800, // 2024-03-31 01:00 UTC, first CEST second
+            1_729_990_799, // 2024-10-27 00:59:59 UTC, last CEST second
+            1_729_994_400, // 2024-10-27 02:00 UTC, CET
+        ] {
+            let local = DateTime::from_timestamp_locale(ts, true)?;
+            // Fields only, as an editor confirms them: no flags
+            let typed = DateTime::new(local.year, local.month, local.wday, local.mday, local.hour, local.minute, local.second)?;
+            test_assert_eq!(typed.to_timestamp_from_locale(), ts, "{local}");
+        }
+
+        // 02:30 does not exist on the spring forward day: read as CET
+        let skipped = DateTime::new(2024, 3, 0, 31, 2, 30, 0)?;
+        test_assert_eq!(skipped.to_timestamp_from_locale(), 1_711_848_600); // 01:30 UTC
+
+        DateTime::set_daylight_saving_time(false);
+        DateTime::set_timezone(-300);
+        let local = DateTime::from_timestamp_locale(1_718_668_800, true)?; // 2024-06-18 00:00 UTC
+        let typed = DateTime::new(local.year, local.month, local.wday, local.mday, local.hour, local.minute, local.second)?;
+        test_assert_eq!(typed.to_timestamp_from_locale(), 1_718_668_800);
+        Ok(())
+    })
+}
+
 fn test_last_sunday_of_month() -> Result<()> {
     test_assert_eq!(DateTime::find_last_weekday_of_month(2024, 3, 0), 31);
     test_assert_eq!(DateTime::find_last_weekday_of_month(2024, 10, 0), 27);
@@ -311,6 +342,7 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_is_valid,
         test_display,
         test_timezone,
+        test_to_timestamp_from_locale,
         test_last_sunday_of_month,
         test_dst_eu_season,
         test_dst_eu_spring_forward,

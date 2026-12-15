@@ -24,7 +24,7 @@ use alloc::sync::Arc;
 use osal_rs::log_info;
 use osal_rs::os::types::UBaseType;
 use osal_rs::os::{Mutex, MutexFn, System, SystemFn, ToPriority};
-use osal_rs::utils::{Error, OsalRsBool, Result};
+use osal_rs::utils::{Error, Result};
 
 use crate::drivers::button::Button;
 use crate::drivers::date_time::DateTime;
@@ -44,7 +44,6 @@ use crate::drivers::plt::flash::lfs_errors::LFS_ERR_EXIST;
 use crate::drivers::wifi::Wifi;
 
 use crate::set_hardware_error;
-use crate::traits::relays::Relays as RelaysFn;
 use crate::traits::button::{OnClickable, SetClickable as ButtonOnClickable};
 use crate::traits::encoder::{OnRotatableAndClickable as EncoderOnRotatableAndClickable, SetRotatableAndClickable};
 use crate::traits::hardware::HardwareFn;
@@ -105,7 +104,6 @@ pub(crate) struct Hardware {
     uart: Uart,
     encoder: Encoder,
     button: Button,
-    relays: Relays,
     display: LCDDisplay,
     i2c0: I2C<{I2C0_INSTANCE}, {I2C_BAUDRATE}>,
     i2c1: I2C<{I2C1_INSTANCE}, {I2C_BAUDRATE}>,
@@ -125,7 +123,7 @@ impl Initializable for Hardware {
 
         set_hardware_error!(self.uart.init(), HardwareErrorFlag::Uart);
         
-        set_hardware_error!(self.relays.init(), HardwareErrorFlag::Relays);
+        set_hardware_error!(Relays::shared().init(), HardwareErrorFlag::Relays);
 
         set_hardware_error!(self.encoder.init(), HardwareErrorFlag::Encoder);
 
@@ -142,12 +140,17 @@ impl Initializable for Hardware {
         set_hardware_error!(rtc.init(), HardwareErrorFlag::Rtc);
         
         if rtc.is_to_synch() {
-            let timestamp = rtc.get_rtc_timestamp()?;
-
-            let now = DateTime::from_timestamp(timestamp)?;
-            log_info!(APP_TAG, "Sync RTC with POWMAN ({})", now);
-
-            set_hardware_error!(rtc.set_timestamp(timestamp as u64), HardwareErrorFlag::Rtc);
+            // A failure here flags the RTC and goes on: the rest of the board
+            // (display, filesystem) must come up anyway
+            match rtc.get_rtc_timestamp() {
+                Ok(timestamp) => {
+                    if let Ok(now) = DateTime::from_timestamp(timestamp) {
+                        log_info!(APP_TAG, "Sync RTC with POWMAN ({})", now);
+                    }
+                    set_hardware_error!(rtc.set_timestamp(timestamp as u64), HardwareErrorFlag::Rtc);
+                }
+                Err(e) => set_hardware_error!(Err::<(), _>(e), HardwareErrorFlag::Rtc),
+            }
         } else {
             log_info!(APP_TAG, "RTC is not ready to synch, skipping POWMAN synchronization");
         }
@@ -161,15 +164,6 @@ impl Initializable for Hardware {
         log_info!(APP_TAG, "Hardware initialized successfully heap_free:{}", System::get_free_heap_size());
         Ok(())
     } 
-}
-
-
-impl RelaysFn for Hardware {
-
-    #[inline]
-    fn set_relay_state(&self, relay_index: GpioPeripheral, state: bool) -> OsalRsBool {
-        self.relays.set_relay_state(relay_index, state)
-    }
 }
 
 impl SetOnWifiChangeStatus<'static> for Hardware {
@@ -265,7 +259,6 @@ impl Hardware {
             uart: Uart::shared(),
             encoder: Encoder::shared(),
             button: Button::shared(),
-            relays: Relays::shared(),
             display: LCDDisplay::new(),
             i2c0: I2C::new(),
             i2c1,

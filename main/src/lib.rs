@@ -61,6 +61,8 @@ mod ffi {
 #[cfg(feature = "emulator")]
 pub mod emulator {
     pub use crate::drivers::emulator::{set_flash_image, set_online, start_control};
+    #[cfg(feature = "tests")]
+    pub use crate::drivers::emulator::set_test_filter;
 }
 
 #[cfg(not(feature = "tests"))]
@@ -281,17 +283,38 @@ mod tests {
     pub(crate) use test_assert_eq;
 
     /// Runs each test function, logging and recording its outcome in `$stats`.
+    /// On the emulator only the tests selected by `--only` run, see [`selected`].
     ///
     /// ```ignore
     /// run_tests!(TAG, stats; test_a, test_b);
     /// ```
     macro_rules! run_tests {
         ($tag:expr, $stats:expr; $($test:ident),+ $(,)?) => {
-            osal_rs::log_info!($tag, "========== Running {} ==========", $tag);
-            $( $stats.record($tag, stringify!($test), $test()); )+
+            if $( $crate::tests::selected($tag, stringify!($test)) )||+ {
+                osal_rs::log_info!($tag, "========== Running {} ==========", $tag);
+            }
+            $(
+                if $crate::tests::selected($tag, stringify!($test)) {
+                    $stats.record($tag, stringify!($test), $test());
+                }
+            )+
         };
     }
     pub(crate) use run_tests;
+
+    /// Whether the test `name` of the group `tag` is to run: always on the
+    /// board, on the emulator as `--only` says.
+    #[inline]
+    pub(crate) fn selected(tag: &str, name: &str) -> bool {
+        #[cfg(feature = "emulator")]
+        return crate::drivers::emulator::test_selected(tag, name);
+
+        #[cfg(not(feature = "emulator"))]
+        {
+            let _ = (tag, name);
+            true
+        }
+    }
 
     /// Pass/fail counters of the whole firmware suite.
     #[derive(Debug, Default)]
@@ -302,6 +325,11 @@ mod tests {
 
     impl TestStats {
         pub(crate) fn record(&mut self, tag: &str, name: &str, result: Result<()>) {
+            // A setup the filter left out still runs, the selected tests of
+            // the later groups may need it: only its failure is told
+            if result.is_ok() && !selected(tag, name) {
+                return;
+            }
             match result {
                 Ok(()) => {
                     log_info!(tag, "{name} PASSED");
@@ -376,8 +404,12 @@ mod tests {
     #[cfg(feature = "emulator")]
     fn finish(stats: &TestStats) -> ! {
         use std::io::Write;
+        // A filter that selects nothing is a typo, not a success
+        if stats.passed + stats.failed == 0 {
+            log_error!(APP_TAG, "No test matched --only");
+        }
         let _ = std::io::stdout().flush();
-        std::process::exit(if stats.failed == 0 { 0 } else { 1 })
+        std::process::exit(if stats.failed == 0 && stats.passed > 0 { 0 } else { 1 })
     }
 
 }

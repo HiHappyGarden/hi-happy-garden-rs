@@ -26,6 +26,9 @@ use crate::drivers::date_time::DateTime;
 use crate::apps::config::config_shared;
 use crate::traits::screen::{Answer, Nav, Screen, ScreenParam, ScreenRoute, ScreenRouteCtx};
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 pub(super) struct ScreenDaylightSavingTime {
     enable_dst: Check,
 }

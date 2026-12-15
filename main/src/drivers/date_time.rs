@@ -396,6 +396,22 @@ impl DateTime {
         sum
     }
 
+    /// Unix timestamp (UTC) of the fields read as local wall clock time,
+    /// with the configured timezone and DST: the inverse of
+    /// `from_timestamp_locale(_, true)`, for a time typed in by the user.
+    /// The flags of `self` are ignored. A wall time skipped by the spring
+    /// forward is read as standard time, one repeated by the fall back as
+    /// the first (DST) one.
+    pub fn to_timestamp_from_locale(&self) -> i64 {
+        let wall = self.to_timestamp_locale();
+        let standard = wall - (TIMEZONE.load(Ordering::Relaxed) as i64) * Self::SECONDS_PER_MINUTE;
+        let dst = standard - Self::SECONDS_PER_HOUR;
+        match Self::from_timestamp_locale(dst, true) {
+            Ok(local) if local.is_apply_daylight_saving_time && local.to_timestamp_locale() == wall => dst,
+            _ => standard,
+        }
+    }
+
     /// Converts date/time to Unix timestamp (UTC)
     /// Output: i64 (Unix timestamp)
     pub fn to_timestamp_locale(&self) -> i64 {

@@ -37,6 +37,9 @@ use crate::traits::wifi::{OnWifiChangeStatus, RSSIStatus::{self, *}, SetOnWifiCh
 use crate::traits::wifi::WifiStatus::Disconnected;
 
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 const APP_TAG: &str = "WIFI";
 const THREAD_NAME: &str = "wifi_thr";
 const STACK_SIZE: StackType = 2_560; 

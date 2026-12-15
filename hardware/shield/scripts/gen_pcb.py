@@ -16,7 +16,9 @@ project file. Only the 5 V buck is routed here, by hand and locked (switching lo
 compensation and GND vias); everything else is routed by route_pcb.py.
 
 Usage: gen_pcb.py [--force]
-Refuses to overwrite an existing board without --force.
+       gen_pcb.py --update-models
+Refuses to overwrite an existing board without --force. --update-models only replaces the 3D
+models of the existing board (see MODELS_3D), without touching placement or routing.
 """
 
 import json
@@ -45,6 +47,20 @@ NETCLASSES = [
     ("ACsig", 0.3, 0.5, 0.8, 0.4, ["*/FB_R?", "*/FB_LED?"]),
     ("Power", 0.5, 0.2, 0.8, 0.4, ["GND", "+5V", "+3V3", "*VDC", "*VSYS", "*BUCK_SW", "*AGND"]),
 ]
+
+# 3D models replacing the library ones, by footprint: (file in ../3dmodels, offset x, y, z in mm).
+# The library files are missing from kicad-packages3D: the Pico 2 W (same outline as the Pico W)
+# is shown with headers on the female strips, the fuse and the inductor use the simplified models
+# written by gen_3dmodels.py.
+MODELS_3D_DIR = "${KIPRJMOD}/3dmodels/"
+MODELS_3D = {
+    "Module:RaspberryPi_Pico_Common_THT": [
+        ("RaspberryPi_Pico_PinSockets_H8.50mm.step", 8.89, -24.13, 0),
+        ("RaspberryPi_Pico_WH.step", 8.89, -24.13, 8.5),
+    ],
+    "Fuse:Fuse_1812_4532Metric": [("Fuse_1812_4532Metric.step", 0, 0, 0)],
+    "Inductor_SMD:L_Bourns_SRP1245A": [("L_Bourns_SRP1245A.step", 0, 0, 0)],
+}
 
 # ref: (x, y, rotation, anchor) in board coordinates (mm, y down, rotation CCW in degrees).
 # anchor "c" = courtyard centre, "1" = pad 1.
@@ -344,8 +360,33 @@ def fix_silk(path, rounds=6):
     print("silkscreen: %d references moved, still colliding: %s" % (len(tries), sorted(left) or "none"))
 
 
+def set_3d_models(fp):
+    """Replaces the library 3D models of fp with the MODELS_3D ones, if it has an entry."""
+    fpid = fp.GetFPID()
+    models = MODELS_3D.get("%s:%s" % (fpid.GetLibNickname(), fpid.GetLibItemName()))
+    if not models:
+        return
+    fp.Models().clear()
+    for name, x, y, z in models:
+        m = pcbnew.FP_3DMODEL()
+        m.m_Filename = MODELS_3D_DIR + name
+        m.m_Offset = pcbnew.VECTOR3D(x, y, z)
+        fp.Models().push_back(m)
+
+
+def update_models(out):
+    board = pcbnew.LoadBoard(out)
+    for fp in board.GetFootprints():
+        set_3d_models(fp)
+    board.Save(out)
+    print("3D models updated in", out)
+
+
 def main():
     out = os.path.join(OUT_DIR, PROJECT + ".kicad_pcb")
+    if "--update-models" in sys.argv:
+        update_models(out)
+        return
     if os.path.exists(out) and "--force" not in sys.argv:
         sys.exit("%s exists: it may contain manual edits. Use --force to overwrite." % out)
     comps, pins = read_netlist()
@@ -364,6 +405,7 @@ def main():
         fp = pcbnew.FootprintLoad(os.path.join(FP_DIR, lib + ".pretty"), name)
         assert fp is not None, c["footprint"]
         fp.SetFPID(pcbnew.LIB_ID(lib, name))
+        set_3d_models(fp)
         fp.SetReference(c["ref"])
         fp.SetValue(c["value"])
         # Path = sheet symbol uuid(s) + symbol uuid: links the footprint to its symbol.

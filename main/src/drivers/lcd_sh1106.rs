@@ -65,6 +65,9 @@ pub(super) mod sh1106_commands {
 }
 
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 #[derive(Clone)]
 pub struct LCDSH1106 {
     i2c: Option<I2C<{I2C1_INSTANCE}, {I2C_BAUDRATE}>>,
@@ -173,7 +176,7 @@ impl LCDDisplayFn for LCDSH1106 {
     }
 
     fn draw_bitmap_image(&mut self, x: u8, y: u8, width: u8, height: u8, image: &[u8], _write_mode: LCDWriteMode) -> Result<()> {
-        if image.len() ==0 || width * height != image.len() as u8 {
+        if image.is_empty() || width as usize * height as usize != image.len() {
             return Err(Error::InvalidType);
         }
 
@@ -207,19 +210,24 @@ impl LCDDisplayFn for LCDSH1106 {
     }
 
     fn draw_char(&mut self, c: char ,  x: u8, y: u8, font: &[u8]) -> Result<()> {
-        if font.len() == 0 {
+        // Header: glyph width, glyph height in pixels
+        if font.len() < 2 {
             return Err(Error::Empty)
         }
 
         let width = font[0];
         let height = (font[1] / 8) + (font[1] % 8 != 0) as u8;
-        let single_font_size = (width * height) as usize;
+        let single_font_size = width as usize * height as usize;
 
-        if (font.len() - 2) % width as usize != 0 {
+        if width == 0 || (font.len() - 2) % width as usize != 0 {
             return Err(Error::InvalidType);
         }
 
-        let c_offset = ( (c as usize - ASCII_TABLE_START_AT_IDX as usize) * (width * height) as usize ) + 2;
+        // A char the font has no glyph for (control chars, beyond its table) is drawn as '?'
+        let glyph = |c: char| (c as usize).checked_sub(ASCII_TABLE_START_AT_IDX as usize)
+            .map(|idx| idx * single_font_size + 2)
+            .filter(|offset| offset + single_font_size <= font.len());
+        let c_offset = glyph(c).or_else(|| glyph('?')).ok_or(Error::InvalidType)?;
 
         let mut w = 0;
         let mut h = 0;

@@ -44,6 +44,9 @@ use crate::traits::rtc::RTC;
 use crate::traits::signal::Signal;
 use crate::traits::wifi::RSSIStatus::{self, *};
 
+#[cfg(feature = "tests")]
+pub(super) mod tests;
+
 pub(super) struct Header {
     date_time: DateTime,
     rssi_status: RSSIStatus,
@@ -72,7 +75,8 @@ impl Header {
         wifi_enabled: bool
     ) -> Result<()> {
         
-        let rssi = match RSSIStatus::from_bites( (*display_signal >> 6) as u8 ) {
+        // RSSI in bits 6..=8 (`DisplayFlag::WifiStatus*`): the flags above are not part of it
+        let rssi = match RSSIStatus::from_bites(((*display_signal >> 6) & 0x07) as u8) {
             Ok(status) => status,
             Err(_) => RSSIStatus::Unknown,
         };

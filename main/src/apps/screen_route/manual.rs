@@ -18,7 +18,7 @@
  *
  ***************************************************************************/
 
-use osal_rs::println;
+use osal_rs::os::MutexFn;
 use osal_rs::utils::{Bytes, Error, Result};
 
 use crate::apps::DISPLAY_INPUT_MAX_SIZE;
@@ -26,8 +26,13 @@ use crate::apps::DISPLAY_INPUT_MAX_SIZE;
 use crate::apps::display::number::Number;
 use crate::apps::display::select::Select;
 use crate::apps::screen_route::{StateMachine, step};
+use crate::apps::sprinkler::Sprinkler;
 use crate::apps::sprinkler::zone::{ZoneController, ZoneRelay};
+use crate::drivers::date_time::DateTime;
 use crate::traits::screen::{Answer, Nav, Screen, ScreenParam, ScreenRoute, ScreenRouteCtx, ScreenSelections};
+
+#[cfg(feature = "tests")]
+pub(super) mod tests;
 
 enum FSMState {
     Zone,
@@ -49,11 +54,9 @@ impl ScreenRoute for ScreenManual {
     fn renderize(&mut self, _screen_route_ctx: &mut ScreenRouteCtx<'_>) -> Result<Nav> {
 
         match self.fsm_state {
-            FSMState::Zone => self.draw_zone_state(_screen_route_ctx)?,
-            FSMState::Minutes => self.draw_minutes_state(_screen_route_ctx)?,
-        };
-
-        Ok(Nav::Stay)
+            FSMState::Zone => self.draw_zone_state(_screen_route_ctx),
+            FSMState::Minutes => self.draw_minutes_state(_screen_route_ctx),
+        }
     }
 
     fn requires_auth(&self) -> bool {
@@ -96,6 +99,11 @@ impl ScreenManual {
             ScreenParam::Selects(selects),
         )?;
 
+        // First field: cancelling leaves the screen
+        if let Answer::Cancelled = answer {
+            return Ok(Nav::Pop(false));
+        }
+
         Ok(step(self, display_signal, answer, FSMState::Minutes, FSMState::Zone))   
     }
 
@@ -117,12 +125,13 @@ impl ScreenManual {
             .ok_or(Error::NotFound)?;
             
             let zone = ZoneRelay::from(zone as u8);
-            
-            println!("No implemented action for selected zone: {:?} minutes: {:?}", zone, value);
+            let now = DateTime::from_timestamp_locale(rtc.lock()?.get_timestamp()?, true)?;
+            Sprinkler::start_manual(zone, value, now)?;
 
             Ok(Nav::Pop(false))
         } else {
-            Ok(step(self, display_signal, answer, FSMState::Zone, FSMState::Minutes))
+            // Back on the minutes: the zone again
+            Ok(step(self, display_signal, answer, FSMState::Minutes, FSMState::Zone))
         }
     }
 }
