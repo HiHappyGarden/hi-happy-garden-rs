@@ -35,7 +35,7 @@ use osal_rs::utils::{Error, OnceBox, Result};
 
 use crate::apps::config::{Config, ConfigAt, DaylightSavingTime, WifiConfig, NtpConfig};
 use crate::apps::session::{Session, User};
-use crate::apps::sprinkler::{Sprinkler, SprinklerController};
+use crate::apps::sprinkler::SprinklerController;
 use crate::apps::sprinkler::schedule::ScheduleController;
 use crate::apps::sprinkler::zone::ZoneController;
 use crate::apps::system_handler::SystemHandler;

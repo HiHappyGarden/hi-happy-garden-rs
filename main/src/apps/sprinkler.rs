@@ -30,14 +30,17 @@ pub(in crate::apps) mod schedule;
 use core::mem::self;
 use core::sync::atomic::AtomicUsize;
 use core::time::Duration;
+use core::fmt::Write;
 
 use alloc::vec::Vec;
+use at_parser_rs::AtError;
 use at_parser_rs::context::AtContext;
 use osal_rs::{log_error, log_info};
 use osal_rs::os::types::{EventBits, StackType, UBaseType};
-use osal_rs::os::{BytesHasLen, QueueStreamed, QueueStreamedFn, Thread, ThreadFn, ToTick};
+use osal_rs::os::{BytesHasLen, QueueStreamed, QueueStreamedFn as _, Thread, ThreadFn as _, ToTick, Mutex, MutexFn as _, System};
 use osal_rs::utils::{Error, OnceBox, OsalRsBool, Result};
 use osal_rs_serde::{Deserialize, Serialize};
+use osal_rs::utils::Bytes;
 
 use crate::apps::DISPLAY_INPUT_MAX_SIZE;
 use crate::apps::parser::{Parser, at_cmd_response};
@@ -58,9 +61,17 @@ static SELECTED_SCHEDULE: AtomicUsize = AtomicUsize::new(0);
 
 static QUEUE_ZONES: OnceBox<QueueStreamed<SprinklerTriggerData>> = OnceBox::new();
 
+static DATETIME_NOW: OnceBox<Mutex<DateTime>> = OnceBox::new();
+
+static mut CONTROLLER: SprinklerController = SprinklerController;
+
 const THREAD_NAME: &str = "app_sprinkler_thr";
 const STACK_SIZE: StackType = 1_024;
 const SLEEP_PERIOD: Duration = Duration::from_millis(1_000);
+/// Longest wait of `AT+SPK=sp` for the thread: one fetch timeout plus
+/// switching the relays off
+const FORCED_STOP_TIMEOUT: Duration = Duration::from_millis(3_000);
+const FORCED_STOP_POLL: Duration = Duration::from_millis(50);
 
 pub (super) const DISBURSEMENT_MASK: EventBits = 
                 StatusFlag::DisbursementZoneRelay0 as EventBits
@@ -84,6 +95,16 @@ impl Initializable for Sprinkler {
                 (ScheduleController::SIZE * ZoneController::SIZE) as UBaseType,
                 SprinklerTriggerData::SERIALIZED_SIZE as UBaseType)
         })?;
+
+
+
+        let _ = DATETIME_NOW.get_or_try_init(|| {
+            Ok::<_, Error<'static>>(
+                Mutex::new(DateTime::from_timestamp(0)?)
+            )
+        });
+        
+
 
         self.zone_controller.init()?;
         self.schedule_controller.init()?;
@@ -139,6 +160,14 @@ impl Sprinkler {
     pub(in crate::apps) fn check(&mut self, now: DateTime) {
 
         let status = StatusSignal::get();
+
+    
+        let Some(datetime) = DATETIME_NOW.get() else {
+            return;
+        };
+
+        *datetime.lock().unwrap() = now;
+        
 
         if (status & DISBURSEMENT_MASK) != 0 {
             return;
@@ -399,25 +428,86 @@ impl Default for SprinklerTriggerData {
 pub(in crate::apps)  struct SprinklerController;
 
 impl AtContext<{Parser::CMD_SIZE}> for SprinklerController {
-    fn exec(&mut self, at_response: &'static str) -> at_parser_rs::AtResult<'_, {Parser::CMD_SIZE}> {
-        Err((at_response, at_parser_rs::AtError::NotSupported))
-    }
-
+    //AT+SPK?
     fn query(&mut self, at_response: &'static str) -> at_parser_rs::AtResult<'_, {Parser::CMD_SIZE}> {
-        Err((at_response, at_parser_rs::AtError::NotSupported))
+        
+        let status = StatusSignal::get();
+
+        let ret =  match (
+            StatusFlag::DisbursementZoneRelay0.check_signal(status),
+            StatusFlag::DisbursementZoneRelay1.check_signal(status),
+            StatusFlag::DisbursementZoneRelay2.check_signal(status),
+            StatusFlag::DisbursementZoneRelay3.check_signal(status)
+        ) {
+            (true, false, false, false) => 0,
+            (false, true, false, false) => 1,
+            (false, false, true, false) => 2,
+            (false, false, false, true) => 3,
+            (..) => -1,
+        };
+
+        let mut response = Bytes::<{Parser::CMD_SIZE}>::new();
+        let _ = write!(response, "{ret}\r\n");
+
+        Ok((at_response, response))
     }
 
+    //AT+SPK=?
+    #[inline]
     fn test(&mut self, at_response: &'static str) -> at_parser_rs::AtResult<'_, {Parser::CMD_SIZE}> {
-        Ok(at_cmd_response!(at_response; "<st <value>,<minutes> | sv"))
+        Ok(at_cmd_response!(at_response; "st,<value>,<minutes> | sp")) 
     }
 
-    fn set(&mut self, at_response: &'static str, _args: at_parser_rs::Args) -> at_parser_rs::AtResult<'_, {Parser::CMD_SIZE}> {
-        Err((at_response, at_parser_rs::AtError::NotSupported))
+    //AT+SPK=st,<zone_relay>,<minutes> | AT+SPK=sp
+    fn set(&mut self, at_response: &'static str, args: at_parser_rs::Args) -> at_parser_rs::AtResult<'_, {Parser::CMD_SIZE}> {
+        if StatusSignal::get() & <StatusFlag as Into<EventBits>>::into(StatusFlag::UserLogged) == 0 {
+            return Err((at_response, AtError::Unhandled(Parser::NOT_LOGGED_RESPONSE)));
+        }
+
+        let cmd = args.get(0).ok_or((at_response, AtError::InvalidArgs))?;
+
+        match cmd.as_ref() {
+            "st" => { // start
+                let zone_relay: u8 = args.get(1).ok_or((at_response, AtError::InvalidArgs))?
+                    .parse().map_err(|_| (at_response, AtError::InvalidArgs))?;
+
+                if zone_relay >= ZoneController::SIZE as u8 {
+                    return Err((at_response, AtError::InvalidArgs));
+                }
+
+                let minutes: u8 = args.get(2).ok_or((at_response, AtError::InvalidArgs))?
+                    .parse().map_err(|_| (at_response, AtError::InvalidArgs))?;
+
+                let zone = ZoneRelay::from(zone_relay as u8);
+                let now =  *DATETIME_NOW.get().unwrap().lock().unwrap();
+                Sprinkler::start_manual(zone, minutes, now).map_err(|_| (at_response, AtError::InvalidArgs))?;
+
+                Ok(at_cmd_response!(at_response; ""))
+            }
+            "sp" => { // stop
+                // Handled by the sprinkler thread, the owner of the FIFO:
+                // stopping from here would leave the running zone in it
+                let stop = StatusFlag::DisbursementForcedStop as EventBits;
+                StatusSignal::set(stop);
+
+                let mut waited = Duration::ZERO;
+                while StatusSignal::get() & stop != 0 {
+                    if waited >= FORCED_STOP_TIMEOUT {
+                        log_error!(APP_TAG, "Forced stop not acknowledged");
+                        return Err((at_response, AtError::Unhandled("stop not acknowledged")));
+                    }
+                    System::delay_with_to_tick(FORCED_STOP_POLL);
+                    waited += FORCED_STOP_POLL;
+                }
+
+                Ok(at_cmd_response!(at_response; ""))
+            }
+            _ => Err((at_response, AtError::InvalidArgs)),
+        }
+
     }
 }
 
-
-static mut CONTROLLER: SprinklerController = SprinklerController;
 
 impl SprinklerController {
     pub(in crate::apps) const AT_CMD: &'static str = "AT+SPK";
