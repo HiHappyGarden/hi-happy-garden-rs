@@ -63,5 +63,10 @@ pub(super) const OC_FAULT: u32 = 27;
 /// 24 V presence, DC bus through a divider, ADC2
 pub(super) const SUPPLY_SENSE: u32 = 28;
 
+/// Shorted high on a board without the shield hardware (no K5, feedback or
+/// sense): the relays skip the §7 checks and leave K5 alone. Pull-down: left free
+/// (the shield board) it reads low and the checks run
+pub(super) const FAULT_BACK_ENABLED: u32 = 5;
+
 /// The LED on the CYW43 radio: WL_GPIO0, not an RP2350 pin
 pub(super) const CYW43_LED: u32 = 0;

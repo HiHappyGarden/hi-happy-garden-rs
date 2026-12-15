@@ -75,6 +75,15 @@ fn test_input_pin_map() -> Result<()> {
         test_assert_eq!(gpio.read(&peripheral)?, 0, "{peripheral:?} not released");
         System::delay_with_to_tick(Duration::from_millis(10));
     }
+
+    // Pull-down: left free it reads low, the board with the shield
+    let pin = board::FAULT_BACK_ENABLED;
+    test_assert_eq!(gpio.read(&GpioPeripheral::FaultBackEnabled)?, 0, "FaultBackEnabled not low while floating");
+    gpio::drive_input(pin, Some(true));
+    let high = gpio.read(&GpioPeripheral::FaultBackEnabled)?;
+    gpio::drive_input(pin, None);
+    test_assert_eq!(high, 1, "FaultBackEnabled not on GPIO {pin}");
+    test_assert_eq!(gpio.read(&GpioPeripheral::FaultBackEnabled)?, 0, "FaultBackEnabled not released");
     Ok(())
 }
 
@@ -296,7 +305,10 @@ fn test_control_commands() -> Result<()> {
     test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 3_200);
     ok("fb 1 dead")?;
     ok("valve 10")?;
+    ok("gpio 5 high")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::FaultBackEnabled)?, 1);
     ok("shield reset")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::FaultBackEnabled)?, 0, "shield reset left the no-feedback pin driven");
     test_assert!(ok("status")?.contains("loads      master:300"));
     test_assert!(!ok("status")?.contains("forced"));
     test_assert!(!ok("status")?.contains('!'));

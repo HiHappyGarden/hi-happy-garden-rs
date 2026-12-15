@@ -105,6 +105,18 @@ fn test_oc_fault_input() -> Result<()> {
     Ok(())
 }
 
+fn test_fault_back_enabled_input() -> Result<()> {
+    let gpio = Gpio::shared();
+    // Pull-down: low with the shield (GP5 free), high on a board without
+    // it (GP5 shorted high), so only a valid digital read is checked
+    let level = gpio.read(&GpioPeripheral::FaultBackEnabled)?;
+    test_assert!(level <= 1, "FaultBackEnabled not a digital level: {level}");
+    log_debug!(TAG, "FaultBackEnabled level: {level}");
+    // Input: writes are refused
+    test_assert_eq!(gpio.write(&GpioPeripheral::FaultBackEnabled, 1), OsalRsBool::False);
+    Ok(())
+}
+
 fn test_master_relay() -> Result<()> {
     // Same pulse as the zone relays: with the shield K5 clicks
     let gpio = Gpio::shared();
@@ -135,7 +147,7 @@ fn test_peripheral_names() -> Result<()> {
     let all = [
         NoUsed, EncoderCCW, EncoderCW, EncoderBtn, Btn, LedRed, LedGreen, LedBlue, Cyw43Led, InternalTemp,
         RelayMaster, Relay0, Relay1, Relay2, Relay3, RelayFb0, RelayFb1, RelayFb2, RelayFb3,
-        ValveCurrent, OcFault, SupplySense,
+        ValveCurrent, OcFault, SupplySense, FaultBackEnabled,
     ];
     for peripheral in all {
         let parsed = GpioPeripheral::from_str(peripheral.as_str());
@@ -198,6 +210,7 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_valve_current_adc,
         test_supply_sense_adc,
         test_oc_fault_input,
+        test_fault_back_enabled_input,
         test_master_relay,
         test_relay_feedback_inputs,
         test_peripheral_names,

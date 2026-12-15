@@ -176,6 +176,16 @@ impl Relays {
             return false;
         };
 
+        let fault_back_enabled = self.0.read(&GpioPeripheral::FaultBackEnabled).unwrap_or(0);
+        if fault_back_enabled == 1 {
+            if self.write(relay_index, true) == OsalRsBool::False {
+                log_error!(APP_TAG, "Failed to set relay {:?} to 1", relay_index);
+                return self.abort(relay_index);
+            }
+            System::delay_with_to_tick(FEEDBACK_SETTLE);
+            return true
+        }
+
         // Step 0: offset calibration, nothing may draw current at rest
         let Some((offset, rest)) = self.measure_current(None) else {
             log_error!(APP_TAG, "Valve current not readable, not starting");
@@ -328,6 +338,11 @@ impl Relays {
 
         // Feedback debounce: the RC filter settles in about 10 ms
         System::delay_with_to_tick(Duration::from_millis(100));
+
+        let fault_back_enabled = self.0.read(&GpioPeripheral::FaultBackEnabled).unwrap_or(0);
+        if fault_back_enabled == 1 {
+            return true
+        }
 
         // Active low: 0 is a live zone output. A failed read is taken as
         // live, the safe side

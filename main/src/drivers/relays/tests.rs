@@ -64,7 +64,8 @@ fn test_pulse_each_relay() -> Result<()> {
 fn test_reject_non_relay() -> Result<()> {
     let relays = Relays::shared();
     for peripheral in [GpioPeripheral::LedRed, GpioPeripheral::Btn, GpioPeripheral::InternalTemp, GpioPeripheral::NoUsed,
-                       GpioPeripheral::RelayFb0, GpioPeripheral::OcFault, GpioPeripheral::SupplySense] {
+                       GpioPeripheral::RelayFb0, GpioPeripheral::OcFault, GpioPeripheral::SupplySense,
+                       GpioPeripheral::FaultBackEnabled] {
         test_assert_eq!(relays.set_relay_state(peripheral, true), OsalRsBool::False);
     }
     Ok(())
@@ -133,6 +134,11 @@ mod scenarios {
     /// Switching off a zone that never went on
     const IDLE_OFF: Expect = expect(Done, ANY, OFF);
 
+    /// Drives FaultBackEnabled (GPIO 5) high: a board without the shield
+    /// hardware.
+    /// Released by the `shield reset` of [`repair`]
+    const NO_FEEDBACK: &str = "gpio 5 high";
+
     #[rustfmt::skip]
     const CASES: &[Case] = &[
         // No fault: the zone is fed through K5
@@ -160,6 +166,18 @@ mod scenarios {
         Case { name: "no24v",          faults: &["supply off"],                        zone: Relay0, on: SAFE,                  off: IDLE_OFF },
         // DC bus at ~18 V, under the 20 V threshold
         Case { name: "low24v",         faults: &["supply 1700"],                       zone: Relay2, on: SAFE,                  off: IDLE_OFF },
+
+        // Board without the shield hardware (FaultBackEnabled, GPIO 5
+        // shorted high): no K5, feedback, current or supply sense to check.
+        // The zone relay follows the command whatever the pins report, and
+        // K5 is never driven
+        Case { name: "nofb-normal",    faults: &[NO_FEEDBACK],                         zone: Relay0, on: expect(Done, OFF, ON), off: expect(Done, OFF, OFF) },
+        Case { name: "nofb-short",     faults: &[NO_FEEDBACK, "fault 2 short"],        zone: Relay1, on: expect(Done, OFF, ON), off: expect(Done, OFF, OFF) },
+        Case { name: "nofb-noclose",   faults: &[NO_FEEDBACK, "fault 4 noclose"],      zone: Relay3, on: expect(Done, OFF, ON), off: expect(Done, OFF, OFF) },
+        Case { name: "nofb-welded",    faults: &[NO_FEEDBACK, "fault 1 welded"],       zone: Relay0, on: expect(Done, OFF, ON), off: expect(Done, OFF, OFF) },
+        Case { name: "nofb-fb-live",   faults: &[NO_FEEDBACK, "fb 3 live"],            zone: Relay2, on: expect(Done, OFF, ON), off: expect(Done, OFF, OFF) },
+        Case { name: "nofb-no24v",     faults: &[NO_FEEDBACK, "supply off"],           zone: Relay0, on: expect(Done, OFF, ON), off: expect(Done, OFF, OFF) },
+        Case { name: "nofb-oc",        faults: &[NO_FEEDBACK, "oc fault"],             zone: Relay1, on: expect(Done, OFF, ON), off: expect(Done, OFF, OFF) },
     ];
 
     /// Every output open and the shield repaired, whatever `Relays` thinks

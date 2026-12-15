@@ -86,7 +86,7 @@ shield model (the valves react to the relays, see hardware_shield.md §7):
                                for 150 ms), 0-5000
   supply on|off                24 V on the DC bus (3200 on GPIO 28) or none (0)
   shield reset                 repair every load, default loads, release fb, valve,
-                               supply and oc
+                               supply, oc and the no-feedback pin (GPIO 5)
 manual overrides, over the shield model:
   fb <zone> live|dead|float    force a zone feedback (1-4), float follows the shield again
   valve <0-4095>|float         valve current sense reading (adc on GPIO 26), float
@@ -250,6 +250,7 @@ pub(super) fn execute(line: &str) -> Result<String, String> {
                 drive_input(pin, None);
             }
             drive_input(board::OC_FAULT, None);
+            drive_input(board::FAULT_BACK_ENABLED, None);
             gpio::drive_adc(board::VALVE_CURRENT, None);
             // Rewires the shield too
             gpio::drive_adc(board::SUPPLY_SENSE, None);
