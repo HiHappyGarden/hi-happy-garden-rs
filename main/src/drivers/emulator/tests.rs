@@ -305,10 +305,12 @@ fn test_control_commands() -> Result<()> {
     test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 3_200);
     ok("fb 1 dead")?;
     ok("valve 10")?;
+    test_assert!(ok("status")?.contains("relay fb   enabled\n"));
     ok("gpio 5 high")?;
     test_assert_eq!(Gpio::shared().read(&GpioPeripheral::FaultBackEnabled)?, 1);
+    test_assert!(ok("status")?.contains("relay fb   DISABLED (GPIO 5 high) forced"));
     ok("shield reset")?;
-    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::FaultBackEnabled)?, 0, "shield reset left the no-feedback pin driven");
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::FaultBackEnabled)?, 0, "shield reset left the relay feedback logic pin driven");
     test_assert!(ok("status")?.contains("loads      master:300"));
     test_assert!(!ok("status")?.contains("forced"));
     test_assert!(!ok("status")?.contains('!'));

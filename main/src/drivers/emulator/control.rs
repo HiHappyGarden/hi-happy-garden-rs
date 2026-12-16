@@ -63,7 +63,8 @@ pub(super) const HELP: &str = "\
 commands:
   help                         this text
   status                       relays, feedback, RGB LED, CYW43 LED, valve current,
-                               supply, overcurrent, shield faults, loads and bus, WiFi
+                               supply, overcurrent, relay feedback logic (GPIO 5),
+                               shield faults, loads and bus, WiFi
                                (forced marks a manual override, ! a forced feedback)
   display                      the screen, drawn with half blocks
   display pbm <file>           the screen saved as a PBM image
@@ -86,7 +87,7 @@ shield model (the valves react to the relays, see hardware_shield.md §7):
                                for 150 ms), 0-5000
   supply on|off                24 V on the DC bus (3200 on GPIO 28) or none (0)
   shield reset                 repair every load, default loads, release fb, valve,
-                               supply, oc and the no-feedback pin (GPIO 5)
+                               supply, oc and the relay feedback logic pin (GPIO 5)
 manual overrides, over the shield model:
   fb <zone> live|dead|float    force a zone feedback (1-4), float follows the shield again
   valve <0-4095>|float         valve current sense reading (adc on GPIO 26), float
@@ -363,6 +364,9 @@ fn status() -> String {
     // Active low: a low comparator output is a short
     let _ = writeln!(out, "overcurrent {}{}", if gpio::level(board::OC_FAULT) { "off" } else { "FAULT" },
         if gpio::input_driven(board::OC_FAULT) { " forced" } else { "" });
+    // High: shield without the relay feedback logic, the §7 checks are skipped
+    let _ = writeln!(out, "relay fb   {}{}", if gpio::level(board::FAULT_BACK_ENABLED) { "DISABLED (GPIO 5 high)" } else { "enabled" },
+        if gpio::input_driven(board::FAULT_BACK_ENABLED) { " forced" } else { "" });
     let _ = writeln!(out, "{}", shield::describe());
     let _ = writeln!(out, "wifi       {}", cyw43::describe());
     let _ = write!(out, "display    {} lit pixels", sh1106::lit_pixels());

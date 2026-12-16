@@ -107,8 +107,9 @@ fn test_oc_fault_input() -> Result<()> {
 
 fn test_fault_back_enabled_input() -> Result<()> {
     let gpio = Gpio::shared();
-    // Pull-down: low with the shield (GP5 free), high on a board without
-    // it (GP5 shorted high), so only a valid digital read is checked
+    // Pull-down: low with the relay feedback logic (GP5 free), high on a
+    // shield without it (GP5 shorted high), so only a valid digital read is
+    // checked
     let level = gpio.read(&GpioPeripheral::FaultBackEnabled)?;
     test_assert!(level <= 1, "FaultBackEnabled not a digital level: {level}");
     log_debug!(TAG, "FaultBackEnabled level: {level}");

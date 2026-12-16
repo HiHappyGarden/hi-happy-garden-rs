@@ -134,8 +134,8 @@ mod scenarios {
     /// Switching off a zone that never went on
     const IDLE_OFF: Expect = expect(Done, ANY, OFF);
 
-    /// Drives FaultBackEnabled (GPIO 5) high: a board without the shield
-    /// hardware.
+    /// Drives FaultBackEnabled (GPIO 5) high: a shield without the relay
+    /// feedback logic.
     /// Released by the `shield reset` of [`repair`]
     const NO_FEEDBACK: &str = "gpio 5 high";
 
@@ -167,10 +167,9 @@ mod scenarios {
         // DC bus at ~18 V, under the 20 V threshold
         Case { name: "low24v",         faults: &["supply 1700"],                       zone: Relay2, on: SAFE,                  off: IDLE_OFF },
 
-        // Board without the shield hardware (FaultBackEnabled, GPIO 5
-        // shorted high): no K5, feedback, current or supply sense to check.
-        // The zone relay follows the command whatever the pins report, and
-        // K5 is never driven
+        // Shield without the relay feedback logic (FaultBackEnabled, GPIO 5
+        // shorted high): the §7 checks are skipped. The zone relay follows
+        // the command whatever the pins report, and K5 is never driven
         Case { name: "nofb-normal",    faults: &[NO_FEEDBACK],                         zone: Relay0, on: expect(Done, OFF, ON), off: expect(Done, OFF, OFF) },
         Case { name: "nofb-short",     faults: &[NO_FEEDBACK, "fault 2 short"],        zone: Relay1, on: expect(Done, OFF, ON), off: expect(Done, OFF, OFF) },
         Case { name: "nofb-noclose",   faults: &[NO_FEEDBACK, "fault 4 noclose"],      zone: Relay3, on: expect(Done, OFF, ON), off: expect(Done, OFF, OFF) },
