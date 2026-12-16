@@ -277,6 +277,25 @@ impl<const GPIO_CONFIG_SIZE: usize> Gpio<GPIO_CONFIG_SIZE> {
 
     }
 
+    /// As [`Gpio::write`], for an interrupt handler: the driver mutex is not
+    /// taken, as a FreeRTOS mutex cannot be taken from an ISR and the task
+    /// the ISR preempted may be holding it.
+    ///
+    /// Sound only for an `Output` whose platform `write` is a plain register
+    /// write (on the Pico every pin but `Cyw43Led`, which goes through the
+    /// CYW43 driver), and only after `Gpio::init`: the config table is read
+    /// unlocked, which holds as name and type of an entry never change
+    /// after init.
+    pub(in crate::drivers) fn write_from_isr(&self, name: &dyn AsSyncStr, state: u32) -> OsalRsBool {
+        match &self.configs[name] {
+            Some(config) => match (&config.get_io_type(), &GPIO_FN.write) {
+                (GpioType::Output(base, pin, _), Some(write)) => write(config, *base, *pin, state),
+                _ => OsalRsBool::False,
+            },
+            None => OsalRsBool::False,
+        }
+    }
+
     pub(in crate::drivers) fn read(&self, name: &dyn AsSyncStr) -> Result<u32> {
         let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap());
 

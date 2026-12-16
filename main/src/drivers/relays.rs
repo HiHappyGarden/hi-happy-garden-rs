@@ -76,10 +76,12 @@ static OC_TRIPPED: AtomicBool = AtomicBool::new(false);
 /// checks are skipped and K5 is never driven.
 static FEEDBACK_ENABLED: AtomicBool = AtomicBool::new(true);
 
+/// `OcFault` falling edge, in interrupt context: no mutex, no log. K5 is
+/// opened here at once, the comparator alone cuts nothing off (§5.4); the
+/// zone relay is left to the task, whose next check sees [`OC_TRIPPED`].
 extern "C" fn oc_fault_callback() {
-    // Handle overcurrent fault interrupt
     OC_TRIPPED.store(true, Ordering::Release);
-    Relays::shared().write(GpioPeripheral::RelayMaster, false);
+    Relays::shared().open_master_from_isr();
 }
 
 impl Initializable for Relays {
@@ -179,6 +181,18 @@ impl Relays {
             }
         }
         ret
+    }
+
+    /// Opens K5 from the overcurrent ISR, as [`Relays::write`] would but
+    /// without the GPIO mutex: the switch-on that closed a shorted zone may
+    /// still hold it. K5 (GP4) is a plain SIO output, safe to drive here.
+    fn open_master_from_isr(&self) {
+        let master = GpioPeripheral::RelayMaster;
+        if self.0.write_from_isr(&master, 0) == OsalRsBool::True {
+            if let Some(bit) = Self::output_bit(master) {
+                CLOSED.fetch_and(!bit, Ordering::AcqRel);
+            }
+        }
     }
 
 
