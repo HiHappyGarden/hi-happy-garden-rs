@@ -53,7 +53,7 @@ Commands:
                         mv-short            master valve shorted: OcFault as K5 closes
                         no24v               no 24 V on the DC bus
                         low24v              DC bus under the 20 V threshold (~18 V)
-                        no-relays-feed-back shield without the relay feedback logic
+                        no-relays-feedback shield without the relay feedback logic
                                             (GPIO 5 high): the §7 checks are skipped
                         reset               repair everything, release the overrides
                         list                these names
@@ -107,7 +107,7 @@ command_mode() {
     [[ "${reply}" != ERR* ]]
 }
 
-SCENARIOS=(normal short open noclose welded rest-current master-welded master-noclose mv-open mv-short no24v low24v no-relays-feed-back reset list)
+SCENARIOS=(normal short open noclose welded rest-current master-welded master-noclose mv-open mv-short no24v low24v no-relays-feedback reset list)
 
 # Shield reset, then the commands of one fault scenario, then the status
 scenario_mode() {
@@ -136,7 +136,7 @@ scenario_mode() {
         # 18 V at about 94 counts per volt, under the 1880 of 20 V
         low24v) commands=("supply 1700") ;;
         # FaultBackEnabled shorted high: relays skip the §7 checks, K5 left alone
-        no-relays-feed-back) commands=("gpio 5 high") ;;
+        no-relays-feedback) commands=("gpio 5 high") ;;
         *)
             printf 'unknown scenario: %s\n\n%s\n' "${name}" "${USAGE}" >&2
             exit 1

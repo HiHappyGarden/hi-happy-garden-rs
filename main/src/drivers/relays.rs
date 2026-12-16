@@ -70,6 +70,12 @@ static CLOSED: AtomicU8 = AtomicU8::new(0);
 /// time the task looks the pin is high again and only this flag tells.
 static OC_TRIPPED: AtomicBool = AtomicBool::new(false);
 
+/// Shield with the relay feedback logic, read from `FaultBackEnabled` in
+/// [`Relays::init`]: GPIO 5 is fixed by the hardware, low (left free,
+/// pull-down) with the logic, shorted high without it. Without it the §7
+/// checks are skipped and K5 is never driven.
+static FEEDBACK_ENABLED: AtomicBool = AtomicBool::new(true);
+
 extern "C" fn oc_fault_callback() {
     // Handle overcurrent fault interrupt
     OC_TRIPPED.store(true, Ordering::Release);
@@ -80,7 +86,13 @@ impl Initializable for Relays {
     fn init(&mut self) -> osal_rs::utils::Result<()> {
         log_info!(APP_TAG, "Init relays");
 
-        self.0.set_interrupt(&GpioPeripheral::OcFault, InterruptType::FallingEdge, true, oc_fault_callback);
+        let enabled = self.load_feedback_mode()?;
+        log_info!(APP_TAG, "Relay feedback logic: {}", if enabled { "enabled" } else { "disabled (GPIO 5 high)" });
+
+        // Without the feedback logic there is no overcurrent comparator to listen to
+        if enabled {
+            self.0.set_interrupt(&GpioPeripheral::OcFault, InterruptType::FallingEdge, true, oc_fault_callback);
+        }
 
 
         // Turn off all relays at startup
@@ -118,10 +130,24 @@ impl RaleayFn for Relays {
 impl Relays {
     #[inline]
     pub fn shared() -> Self {
-        Self(Gpio::shared()) 
+        Self(Gpio::shared())
+    }
+
+    /// Reads `FaultBackEnabled` into [`FEEDBACK_ENABLED`] and returns it.
+    /// Called by `init`; the tests call it again after driving GPIO 5.
+    pub(super) fn load_feedback_mode(&self) -> osal_rs::utils::Result<bool> {
+        let enabled = self.0.read(&GpioPeripheral::FaultBackEnabled)? == 0;
+        FEEDBACK_ENABLED.store(enabled, Ordering::Release);
+        Ok(enabled)
+    }
+
+    #[inline]
+    fn feedback_enabled() -> bool {
+        FEEDBACK_ENABLED.load(Ordering::Acquire)
     }
 
     /// K5 and every zone relay open, as far as `Relays` commanded them.
+    #[inline]
     fn check_all_zones_are_off(&self) -> bool {
         CLOSED.load(Ordering::Acquire) == 0
     }
@@ -176,11 +202,11 @@ impl Relays {
             return false;
         };
 
-        let fault_back_enabled = self.0.read(&GpioPeripheral::FaultBackEnabled).unwrap_or(0);
-        if fault_back_enabled == 1 {
+        if !Self::feedback_enabled() {
             if self.write(relay_index, true) == OsalRsBool::False {
                 log_error!(APP_TAG, "Failed to set relay {:?} to 1", relay_index);
-                return self.abort(relay_index);
+                self.write(relay_index, false);
+                return false;
             }
             System::delay_with_to_tick(FEEDBACK_SETTLE);
             return true
@@ -281,6 +307,7 @@ impl Relays {
 
     /// `OcFault` active (low) now, or tripped since the last start. A failed
     /// read counts as active, the safe side.
+    #[inline]
     fn overcurrent(&self) -> bool {
         OC_TRIPPED.load(Ordering::Acquire) || self.0.read(&GpioPeripheral::OcFault).unwrap_or(0) == 0
     }
@@ -337,10 +364,9 @@ impl Relays {
         }
 
         // Feedback debounce: the RC filter settles in about 10 ms
-        System::delay_with_to_tick(Duration::from_millis(100));
+        System::delay_with_to_tick(FEEDBACK_SETTLE);
 
-        let fault_back_enabled = self.0.read(&GpioPeripheral::FaultBackEnabled).unwrap_or(0);
-        if fault_back_enabled == 1 {
+        if !Self::feedback_enabled() {
             return true
         }
 

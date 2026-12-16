@@ -187,6 +187,8 @@ mod scenarios {
             relays.write(relay, false);
         }
         let _ = bench::control("shield reset");
+        // GPIO 5 released: back to the shield with the feedback logic
+        let _ = relays.load_feedback_mode();
     }
 
     fn check(case: &Case, step: &str, ret: OsalRsBool, expected: Expect) -> Result<()> {
@@ -207,6 +209,8 @@ mod scenarios {
                 return Err(Error::UnhandledOwned(format!("{command}: {e}")));
             }
         }
+        // GPIO 5 is read once at init: the NO_FEEDBACK cases drive it later
+        relays.load_feedback_mode()?;
 
         let on = relays.set_relay_state(case.zone, true);
         check(case, "on", on, case.on)?;
