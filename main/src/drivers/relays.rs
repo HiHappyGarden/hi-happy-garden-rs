@@ -256,30 +256,7 @@ impl Relays {
     pub fn critical_fault(&self) -> Option<CriticalFault> {
         CriticalFault::decode(CRITICAL.load(Ordering::Acquire))
     }
-
-    /// Manual reset of one zone (panel, AT command, Home Assistant): its
-    /// next switch-on is tried again. A critical fault stays latched.
-    /// `false` for what is not a zone relay.
-    pub fn reset_zone(&self, zone: GpioPeripheral) -> bool {
-        let Some(index) = Self::zone_index(zone) else {
-            return false;
-        };
-        ZONE_STATES[index].store(ZoneState::Ok.encode(), Ordering::Release);
-        log_info!(APP_TAG, "Zone {:?} fault reset", zone);
-        true
-    }
-
-    /// Manual reset of every fault, the critical one and a pending
-    /// overcurrent trip included.
-    pub fn reset_faults(&self) {
-        for state in &ZONE_STATES {
-            state.store(ZoneState::Ok.encode(), Ordering::Release);
-        }
-        CRITICAL.store(0, Ordering::Release);
-        OC_TRIPPED.store(false, Ordering::Release);
-        log_info!(APP_TAG, "All relay faults reset");
-    }
-
+    
     /// Records the state of a zone. A short also consumes the overcurrent
     /// trip that revealed it.
     fn set_zone_state(&self, zone: GpioPeripheral, state: ZoneState) {

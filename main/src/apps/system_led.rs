@@ -76,7 +76,7 @@ const COLOR_OFF: Color = Color::new(0, 0, 0);
 
  impl Initializable for SystemLed {
     fn init(&mut self) -> osal_rs::utils::Result<()> {
-        log_info!(APP_TAG, "Init app display");
+        log_info!(APP_TAG, "Init system led");
 
         self.thread = self.thread.spawn_simple( move || {
 
