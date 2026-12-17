@@ -72,7 +72,7 @@ static MOUNTED: AtomicBool = AtomicBool::new(false);
 
 #[inline]
 fn lock() -> RawMutexGuard<RawMutex> {
-    RawMutexGuard::acquire(MUTEX.get_or_try_init(RawMutex::new).expect("Failed to create filesystem mutex"))
+    RawMutexGuard::acquire(MUTEX.get_or_try_init(RawMutex::new).expect("Failed to create filesystem mutex")).expect("Failed to lock filesystem mutex")
 }
 
 #[inline]

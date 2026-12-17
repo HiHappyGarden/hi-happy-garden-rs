@@ -61,6 +61,90 @@ const ZONES: [GpioPeripheral; 4] = [
 
 pub struct Relays(Gpio<{GPIO_CONFIG_SIZE}>);
 
+/// Why a zone is out of service (documents/hardware_shield.md §7). It does
+/// not clear by itself: see [`Relays::reset_zone`] and [`Relays::reset_faults`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneFault {
+    /// `OcFault` or current over the short threshold
+    Short,
+    /// Switched on, its output never went live
+    NoClose,
+}
+
+/// A zone fault that lets the zone water on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneWarning {
+    /// Current under the open circuit threshold at the last switch-on
+    OpenCircuit,
+}
+
+/// Fault state of a zone, as left by its last switch-on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneState {
+    Ok,
+    /// The zone is refused until a manual reset
+    Blocking(ZoneFault),
+    /// The zone still waters, refreshed at every switch-on
+    Warning(ZoneWarning),
+}
+
+/// A fault that suspends every zone until [`Relays::reset_faults`]: the
+/// valves could not be cut off, or the shield cannot tell which zone is at
+/// fault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CriticalFault {
+    /// Valve current with every relay open (§7.1 switching on, step 0)
+    RestCurrent,
+    /// Zone output live while not commanded: its relay is welded
+    ZoneWelded(GpioPeripheral),
+    /// `OcFault` with K5 alone: the master valve is shorted
+    MasterShort,
+    /// `OcFault` tripped with no closed zone to blame it on
+    Overcurrent,
+}
+
+impl ZoneState {
+    const fn encode(self) -> u8 {
+        match self {
+            ZoneState::Ok => 0,
+            ZoneState::Blocking(ZoneFault::Short) => 1,
+            ZoneState::Blocking(ZoneFault::NoClose) => 2,
+            ZoneState::Warning(ZoneWarning::OpenCircuit) => 3,
+        }
+    }
+
+    const fn decode(code: u8) -> Self {
+        match code {
+            1 => ZoneState::Blocking(ZoneFault::Short),
+            2 => ZoneState::Blocking(ZoneFault::NoClose),
+            3 => ZoneState::Warning(ZoneWarning::OpenCircuit),
+            _ => ZoneState::Ok,
+        }
+    }
+}
+
+impl CriticalFault {
+    /// 0 is kept for no fault in [`CRITICAL`]
+    fn encode(self) -> u8 {
+        match self {
+            CriticalFault::RestCurrent => 1,
+            CriticalFault::MasterShort => 2,
+            CriticalFault::Overcurrent => 3,
+            CriticalFault::ZoneWelded(zone) => 0x10 | Relays::zone_index(zone).unwrap_or(0) as u8,
+        }
+    }
+
+    fn decode(code: u8) -> Option<Self> {
+        match code {
+            0 => None,
+            1 => Some(CriticalFault::RestCurrent),
+            2 => Some(CriticalFault::MasterShort),
+            3 => Some(CriticalFault::Overcurrent),
+            _ => ZONES.get((code & 0x0F) as usize).map(|zone| CriticalFault::ZoneWelded(*zone)),
+        }
+    }
+}
+
 /// Outputs closed through [`Relays::write`], one bit per relay (see
 /// [`Relays::output_bit`]). `Gpio::read` does not serve outputs, so this is
 /// how `Relays` knows what it left on. Atomic: the overcurrent ISR writes it.
@@ -75,6 +159,16 @@ static OC_TRIPPED: AtomicBool = AtomicBool::new(false);
 /// pull-down) with the logic, shorted high without it. Without it the §7
 /// checks are skipped and K5 is never driven.
 static FEEDBACK_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// [`ZoneState`] of each zone of [`ZONES`], encoded. Kept across starts:
+/// a blocking fault is cleared only by [`Relays::reset_zone`] or
+/// [`Relays::reset_faults`].
+static ZONE_STATES: [AtomicU8; ZONES.len()] = [const { AtomicU8::new(0) }; ZONES.len()];
+
+/// First [`CriticalFault`] since the last [`Relays::reset_faults`],
+/// encoded, 0 for none. While set every switch-on is refused before K5 is
+/// touched.
+static CRITICAL: AtomicU8 = AtomicU8::new(0);
 
 /// `OcFault` falling edge, in interrupt context: no mutex, no log. K5 is
 /// opened here at once, the comparator alone cuts nothing off (§5.4); the
@@ -113,6 +207,24 @@ impl RaleayFn for Relays {
             return OsalRsBool::False
         }
 
+        if Self::feedback_enabled() {
+            self.settle_trip();
+        }
+
+        // Faults first, before K5 is touched: a refused zone must not get
+        // even a glimpse of voltage. Without the feedback logic no fault is
+        // ever detected, so there is nothing to check
+        if state && Self::feedback_enabled() {
+            if let Some(fault) = self.critical_fault() {
+                log_error!(APP_TAG, "Critical fault {:?} latched, reset needed: not starting", fault);
+                return OsalRsBool::False
+            }
+            if let Some(ZoneState::Blocking(fault)) = self.zone_state(relay_index) {
+                log_error!(APP_TAG, "Zone {:?} in fault {:?}, reset needed: not starting", relay_index, fault);
+                return OsalRsBool::False
+            }
+        }
+
         // Switching off is always allowed, it is how a zone gets back to rest
         if state && !self.check_all_zones_are_off() {
             log_error!(APP_TAG, "Cannot set relay state, not all zones are off");
@@ -133,6 +245,85 @@ impl Relays {
     #[inline]
     pub fn shared() -> Self {
         Self(Gpio::shared())
+    }
+
+    /// Fault state of a zone relay, `None` for what is not one.
+    pub fn zone_state(&self, zone: GpioPeripheral) -> Option<ZoneState> {
+        Self::zone_index(zone).map(|index| ZoneState::decode(ZONE_STATES[index].load(Ordering::Acquire)))
+    }
+
+    /// The critical fault latched, if any.
+    pub fn critical_fault(&self) -> Option<CriticalFault> {
+        CriticalFault::decode(CRITICAL.load(Ordering::Acquire))
+    }
+
+    /// Manual reset of one zone (panel, AT command, Home Assistant): its
+    /// next switch-on is tried again. A critical fault stays latched.
+    /// `false` for what is not a zone relay.
+    pub fn reset_zone(&self, zone: GpioPeripheral) -> bool {
+        let Some(index) = Self::zone_index(zone) else {
+            return false;
+        };
+        ZONE_STATES[index].store(ZoneState::Ok.encode(), Ordering::Release);
+        log_info!(APP_TAG, "Zone {:?} fault reset", zone);
+        true
+    }
+
+    /// Manual reset of every fault, the critical one and a pending
+    /// overcurrent trip included.
+    pub fn reset_faults(&self) {
+        for state in &ZONE_STATES {
+            state.store(ZoneState::Ok.encode(), Ordering::Release);
+        }
+        CRITICAL.store(0, Ordering::Release);
+        OC_TRIPPED.store(false, Ordering::Release);
+        log_info!(APP_TAG, "All relay faults reset");
+    }
+
+    /// Records the state of a zone. A short also consumes the overcurrent
+    /// trip that revealed it.
+    fn set_zone_state(&self, zone: GpioPeripheral, state: ZoneState) {
+        let Some(index) = Self::zone_index(zone) else {
+            return;
+        };
+        if state == ZoneState::Blocking(ZoneFault::Short) {
+            OC_TRIPPED.store(false, Ordering::Release);
+        }
+        ZONE_STATES[index].store(state.encode(), Ordering::Release);
+    }
+
+    /// Latches a critical fault; the first one is kept. An overcurrent
+    /// trip is consumed, the latch now stands for it.
+    fn set_critical(&self, fault: CriticalFault) {
+        OC_TRIPPED.store(false, Ordering::Release);
+        let _ = CRITICAL.compare_exchange(0, fault.encode(), Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    /// Turns an overcurrent trip of the ISR, outside a switch-on, into a
+    /// fault: blocking for the zones closed when it tripped, critical if
+    /// none was.
+    fn settle_trip(&self) {
+        if !OC_TRIPPED.load(Ordering::Acquire) {
+            return;
+        }
+        let closed = CLOSED.load(Ordering::Acquire);
+        let mut blamed = false;
+        for zone in ZONES {
+            if Self::output_bit(zone).is_some_and(|bit| closed & bit != 0) {
+                log_error!(APP_TAG, "Overcurrent tripped while {:?} was on: zone shorted", zone);
+                self.set_zone_state(zone, ZoneState::Blocking(ZoneFault::Short));
+                blamed = true;
+            }
+        }
+        if !blamed {
+            log_error!(APP_TAG, "Overcurrent tripped with no zone on");
+            self.set_critical(CriticalFault::Overcurrent);
+        }
+    }
+
+    /// Position of a zone relay in [`ZONES`].
+    fn zone_index(zone: GpioPeripheral) -> Option<usize> {
+        ZONES.iter().position(|z| *z == zone)
     }
 
     /// Reads `FaultBackEnabled` into [`FEEDBACK_ENABLED`] and returns it.
@@ -233,12 +424,12 @@ impl Relays {
         };
         if rest > MIN_CURRENT_COUNTS {
             log_error!(APP_TAG, "Current at rest ({} counts): relay welded", rest);
+            self.set_critical(CriticalFault::RestCurrent);
             return self.abort(relay_index);
         }
 
         // Step 1: preliminary checks. A trip left by an earlier run is
-        // forgotten here: keeping it as a blocking fault is not done yet
-        OC_TRIPPED.store(false, Ordering::Release);
+        // already a fault (see settle_trip): only the pin is left to read
         let supply = self.0.read(&GpioPeripheral::SupplySense).unwrap_or(0);
         if supply < MIN_SUPPLY_COUNTS {
             log_warning!(APP_TAG, "No 24 V ({} counts): start suspended", supply);
@@ -250,6 +441,7 @@ impl Relays {
         }
         if let Some(zone) = self.live_zone(None) {
             log_error!(APP_TAG, "Zone {:?} live without K5: relays welded", zone);
+            self.set_critical(CriticalFault::ZoneWelded(zone));
             return self.abort(relay_index);
         }
 
@@ -261,10 +453,12 @@ impl Relays {
         System::delay_with_to_tick(FEEDBACK_SETTLE);
         if self.overcurrent() {
             log_error!(APP_TAG, "Overcurrent with K5 alone: master valve shorted");
+            self.set_critical(CriticalFault::MasterShort);
             return self.abort(relay_index);
         }
         if let Some(zone) = self.live_zone(None) {
             log_error!(APP_TAG, "Zone {:?} live with K5 alone: relay welded", zone);
+            self.set_critical(CriticalFault::ZoneWelded(zone));
             return self.abort(relay_index);
         }
         // Past the master valve inrush, its current is the open circuit base
@@ -283,14 +477,17 @@ impl Relays {
         // A short collapses the output too: it comes before the feedback
         if self.overcurrent() {
             log_error!(APP_TAG, "Overcurrent on {:?}: zone shorted", relay_index);
+            self.set_zone_state(relay_index, ZoneState::Blocking(ZoneFault::Short));
             return self.abort(relay_index);
         }
         if self.0.read(&relay_fb).unwrap_or(1) == 1 {
             log_error!(APP_TAG, "Relay {:?} not closing: no voltage on the zone", relay_index);
+            self.set_zone_state(relay_index, ZoneState::Blocking(ZoneFault::NoClose));
             return self.abort(relay_index);
         }
         if let Some(zone) = self.live_zone(Some(relay_index)) {
             log_error!(APP_TAG, "Zone {:?} live too: relay welded", zone);
+            self.set_critical(CriticalFault::ZoneWelded(zone));
             return self.abort(relay_index);
         }
 
@@ -303,10 +500,14 @@ impl Relays {
         let zone = total.saturating_sub(base);
         if self.overcurrent() || zone > SHORT_CURRENT_COUNTS {
             log_error!(APP_TAG, "Zone {:?} shorted ({} counts)", relay_index, zone);
+            self.set_zone_state(relay_index, ZoneState::Blocking(ZoneFault::Short));
             return self.abort(relay_index);
         }
         if zone < MIN_CURRENT_COUNTS {
             log_warning!(APP_TAG, "Zone {:?} open circuit ({} counts): watering goes on", relay_index, zone);
+            self.set_zone_state(relay_index, ZoneState::Warning(ZoneWarning::OpenCircuit));
+        } else {
+            self.set_zone_state(relay_index, ZoneState::Ok);
         }
 
         true
@@ -388,6 +589,7 @@ impl Relays {
         // live, the safe side
         if self.0.read(&relay_fb).unwrap_or(0) == 0 {
             log_error!(APP_TAG, "Relay {:?} welded: output still live, opening master", relay_index);
+            self.set_critical(CriticalFault::ZoneWelded(relay_index));
             self.write(GpioPeripheral::RelayMaster, false);
             return false;
         }

@@ -51,7 +51,7 @@ static MUTEX: OnceBox<RawMutex> = OnceBox::new();
 
 #[inline]
 fn ip_addr_lock() -> RawMutexGuard<RawMutex> {
-    RawMutexGuard::acquire(MUTEX.get_or_try_init(RawMutex::new).expect("Failed to create app wifi mutex"))
+    RawMutexGuard::acquire(MUTEX.get_or_try_init(RawMutex::new).expect("Failed to create app wifi mutex")).expect("Failed to lock app wifi mutex")
 }
 
 macro_rules! ntp_sync {

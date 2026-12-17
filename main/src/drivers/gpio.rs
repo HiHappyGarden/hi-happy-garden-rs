@@ -144,7 +144,7 @@ impl<const GPIO_CONFIG_SIZE: usize> Initializable for Gpio<GPIO_CONFIG_SIZE> {
         
         log_info!(APP_TAG, "Init GPIO");
 
-        let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap());
+        let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap())?;
 
         if let Some(init) = &GPIO_FN.init {
             init()?;
@@ -227,7 +227,7 @@ impl<const GPIO_CONFIG_SIZE: usize> Deinitializable for Gpio<GPIO_CONFIG_SIZE> {
 
     fn deinit(&mut self) -> Result<()> {
 
-        let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap());
+        let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap())?;
 
         if let Some(deinit) = &GPIO_FN.deinit {
             deinit()?;
@@ -257,7 +257,9 @@ impl<const GPIO_CONFIG_SIZE: usize> Gpio<GPIO_CONFIG_SIZE> {
 
 
     pub(in crate::drivers) fn write(&self, name: &dyn AsSyncStr, state: u32) -> OsalRsBool {
-        let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap());
+        let Ok(_lock) = RawMutexGuard::acquire(MUTEX.get().unwrap()) else {
+            return OsalRsBool::False;
+        };
 
         if let Some(config) = &self.configs[name] {
             match &config.get_io_type() {
@@ -297,7 +299,7 @@ impl<const GPIO_CONFIG_SIZE: usize> Gpio<GPIO_CONFIG_SIZE> {
     }
 
     pub(in crate::drivers) fn read(&self, name: &dyn AsSyncStr) -> Result<u32> {
-        let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap());
+        let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap())?;
 
         if let Some(config) = &self.configs[name] {
             match &config.get_io_type() {
@@ -324,7 +326,9 @@ impl<const GPIO_CONFIG_SIZE: usize> Gpio<GPIO_CONFIG_SIZE> {
     }
 
     pub(in crate::drivers) fn set_pwm(&self, name: &dyn AsSyncStr, pwm_duty_cycle: u16) -> OsalRsBool {
-        let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap());
+        let Ok(_lock) = RawMutexGuard::acquire(MUTEX.get().unwrap()) else {
+            return OsalRsBool::False;
+        };
 
         if let Some(config) = &self.configs[name] {
 
@@ -352,7 +356,9 @@ impl<const GPIO_CONFIG_SIZE: usize> Gpio<GPIO_CONFIG_SIZE> {
         callback: InterruptCallback
     ) -> OsalRsBool {
 
-        let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap());
+        let Ok(_lock) = RawMutexGuard::acquire(MUTEX.get().unwrap()) else {
+            return OsalRsBool::False;
+        };
 
         if let Some(config) = &mut self.configs[name] {
             match &config.get_io_type() {
@@ -381,7 +387,9 @@ impl<const GPIO_CONFIG_SIZE: usize> Gpio<GPIO_CONFIG_SIZE> {
     }
 
     pub(in crate::drivers) fn enable_interrupt(&mut self, name: &dyn AsSyncStr, enable: bool) -> OsalRsBool {
-        let _lock = RawMutexGuard::acquire(MUTEX.get().unwrap());
+        let Ok(_lock) = RawMutexGuard::acquire(MUTEX.get().unwrap()) else {
+            return OsalRsBool::False;
+        };
 
         if let Some(config) = &mut self.configs[name] {
             match &config.get_io_type() {
