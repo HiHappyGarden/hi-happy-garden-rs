@@ -33,6 +33,7 @@ use osal_rs::utils::{Error, Result};
 use crate::apps::config::Config;
 use crate::apps::display::{DISPLAY_INPUT, Display};
 use crate::apps::parser::Parser;
+use crate::apps::signals::display::DisplaySignal;
 use crate::apps::signals::error::ErrorSignal;
 use crate::apps::signals::status::{StatusFlag, StatusSignal};
 use crate::apps::sprinkler::Sprinkler;
@@ -86,6 +87,7 @@ impl Initializable for AppMain{
 
         StatusSignal::init()?;
         ErrorSignal::init()?;
+        DisplaySignal::init()?;
 
         Config::shared().get_or_try_init(|| Ok::<_, Error>(Mutex::new(Config::default())))?;
 
