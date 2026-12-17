@@ -35,7 +35,9 @@ pub const SHA256_RESULT_BYTES: usize = 32;
 
 pub(in crate::drivers) struct EncryptFn {
     pub(in crate::drivers) init: fn() -> Result<*mut c_void>,
+    #[cfg_attr(not(feature = "encryption"), allow(dead_code))]
     pub(in crate::drivers) aes_encrypt: fn(handler: *mut c_void, key: &[u8], iv: &[u8], plain: &[u8]) -> Result<Vec<u8>>,
+    #[cfg_attr(not(feature = "encryption"), allow(dead_code))]
     pub(in crate::drivers) aes_decrypt: fn(handler: *mut c_void, key: &[u8], iv: &[u8], cipher: &[u8]) -> Result<Vec<u8>>,
     pub(in crate::drivers) get_sha256: fn(data: &[u8]) -> Result<Bytes<{SHA256_RESULT_BYTES * 2}>>,
     pub(in crate::drivers) drop: fn(*mut c_void),
@@ -44,7 +46,9 @@ pub(in crate::drivers) struct EncryptFn {
 #[derive(Clone, Copy)]
 pub struct Encrypt<'a, const KEY_SIZE: usize = 16, const IV_SIZE: usize = 16> {
     handler: *mut c_void,
-    key: &'a [u8; KEY_SIZE], 
+    #[cfg_attr(not(feature = "encryption"), allow(dead_code))]
+    key: &'a [u8; KEY_SIZE],
+    #[cfg_attr(not(feature = "encryption"), allow(dead_code))]
     iv: &'a [u8; IV_SIZE],
 }
 
@@ -77,11 +81,13 @@ impl<'a, const KEY_SIZE: usize, const IV_SIZE: usize> Encrypt<'a, KEY_SIZE, IV_S
     }
 
     #[inline]
+    #[cfg_attr(not(feature = "encryption"), allow(dead_code))]
     pub fn aes_encrypt(&self, plain: &[u8]) -> Result<Vec<u8>> {
         (ENCRYPT_FN.aes_encrypt)(self.handler,  self.key, self.iv, plain)
     }
 
     #[inline]
+    #[cfg_attr(not(feature = "encryption"), allow(dead_code))]
     pub fn aes_decrypt(&self, cipher: &[u8]) -> Result<Vec<u8>> {
         (ENCRYPT_FN.aes_decrypt)(self.handler, self.key, self.iv, cipher)
     }

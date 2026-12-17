@@ -395,7 +395,7 @@ impl File {
 
         #[cfg(not(feature = "encryption"))]
         {
-            let buffer = (FILE_FN.read)(self.0)?;
+            let buffer = (FILE_FN.read)(self.handler)?;
 
             self.size = buffer.len() as u32;
 
@@ -405,7 +405,7 @@ impl File {
 
                 let mut file_sha = Filesystem::open(buffer_sha_file.as_str(), flags::RDONLY)?;
                 let sha256_stored = file_sha.read(false)?;
-                let sha256_computed = EncryptGeneric::get_sha256(&decrypted_buffer)?;
+                let sha256_computed = EncryptGeneric::get_sha256(&buffer)?;
 
                 if sha256_stored != sha256_computed.as_slice() {
                     return Err(Error::ReadError("Data integrity check failed. SHA256 hash does not match."));
