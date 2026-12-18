@@ -98,7 +98,8 @@ mod scenarios {
     use super::{Relays, RelaysFn, TAG};
     use crate::drivers::emulator::bench;
     use crate::drivers::platform::GpioPeripheral::{self, Relay0, Relay1, Relay2, Relay3, RelayMaster};
-    use crate::drivers::relays::{CriticalFault, OC_TRIPPED, ZoneFault, ZoneState, ZoneWarning};
+    use crate::drivers::relays::OC_TRIPPED;
+    use crate::traits::relays::ZoneFault;
     use crate::tests::{test_assert, test_assert_eq};
 
     use OsalRsBool::{False as Refused, True as Done};
@@ -127,27 +128,17 @@ mod scenarios {
         state: Fault,
     }
 
-    /// The fault state `Relays` must keep after a case: the zone's own and
-    /// the critical latch.
-    #[derive(Clone, Copy)]
-    struct Fault {
-        zone: ZoneState,
-        critical: Option<CriticalFault>,
-    }
-
-    const fn zone(zone: ZoneState) -> Fault {
-        Fault { zone, critical: None }
-    }
-
-    const fn critical(fault: CriticalFault) -> Fault {
-        Fault { zone: ZoneState::Ok, critical: Some(fault) }
-    }
+    /// The fault `Relays` must keep for the zone after a case
+    type Fault = Option<ZoneFault>;
 
     /// No fault at all
-    const NONE: Fault = zone(ZoneState::Ok);
-    const SHORT: Fault = zone(ZoneState::Blocking(ZoneFault::Short));
-    const NOCLOSE: Fault = zone(ZoneState::Blocking(ZoneFault::NoClose));
-    const OPEN: Fault = zone(ZoneState::Warning(ZoneWarning::OpenCircuit));
+    const NONE: Fault = None;
+    const SHORT: Fault = Some(ZoneFault::Short);
+    const NOCLOSE: Fault = Some(ZoneFault::NoClose);
+    const OPEN: Fault = Some(ZoneFault::OpenCircuit);
+    const WELDED: Fault = Some(ZoneFault::ZoneWelded);
+    const REST: Fault = Some(ZoneFault::RestCurrent);
+    const MV_SHORT: Fault = Some(ZoneFault::MasterShort);
 
     const ON: Option<bool> = Some(true);
     const OFF: Option<bool> = Some(false);
@@ -177,19 +168,19 @@ mod scenarios {
         // Relay not closing: zone off and in fault, K5 is the caller's (step 3)
         Case { name: "noclose",        faults: &["fault 4 noclose"],                   zone: Relay3, on: expect(Refused, ANY, OFF), off: IDLE_OFF,            state: NOCLOSE },
         // Zone relay welded: its feedback goes live as soon as K5 closes (step 2), critical
-        Case { name: "welded",         faults: &["fault 1 welded"],                    zone: Relay0, on: SAFE,                  off: IDLE_OFF,                state: critical(CriticalFault::ZoneWelded(Relay0)) },
+        Case { name: "welded",         faults: &["fault 1 welded"],                    zone: Relay0, on: SAFE,                  off: IDLE_OFF,                state: WELDED },
         // Zone relay and K5 welded: current at rest (step 0), critical. The
         // zone stays live whatever is commanded, so switching off fails too
-        Case { name: "rest-current",   faults: &["fault 1 welded", "fault master welded"], zone: Relay0, on: SAFE,              off: SAFE,                    state: critical(CriticalFault::RestCurrent) },
+        Case { name: "rest-current",   faults: &["fault 1 welded", "fault master welded"], zone: Relay0, on: SAFE,              off: SAFE,                    state: REST },
         // K5 welded: MV draws at rest (step 0), critical
-        Case { name: "master-welded",  faults: &["fault master welded"],               zone: Relay0, on: SAFE,                  off: IDLE_OFF,                state: critical(CriticalFault::RestCurrent) },
+        Case { name: "master-welded",  faults: &["fault master welded"],               zone: Relay0, on: SAFE,                  off: IDLE_OFF,                state: REST },
         // K5 not closing: no zone gets voltage, it looks like a relay not
         // closing and the zone takes the blame (documents/todo.md, relays #9)
         Case { name: "master-noclose", faults: &["fault master noclose"],              zone: Relay1, on: expect(Refused, ANY, OFF), off: IDLE_OFF,            state: NOCLOSE },
         // Master valve disconnected: §7 has no rule for it, the zone still waters
         Case { name: "mv-open",        faults: &["fault master open"],                 zone: Relay0, on: expect(Done, ON, ON),  off: expect(Done, ANY, OFF), state: NONE },
         // Master valve shorted: OcFault as K5 closes, every zone is concerned
-        Case { name: "mv-short",       faults: &["fault master short"],                zone: Relay0, on: SAFE,                  off: IDLE_OFF,                state: critical(CriticalFault::MasterShort) },
+        Case { name: "mv-short",       faults: &["fault master short"],                zone: Relay0, on: SAFE,                  off: IDLE_OFF,                state: MV_SHORT },
         // No 24 V: start suspended, no zone in fault (step 1)
         Case { name: "no24v",          faults: &["supply off"],                        zone: Relay0, on: SAFE,                  off: IDLE_OFF,                state: NONE },
         // DC bus at ~18 V, under the 20 V threshold
@@ -254,8 +245,7 @@ mod scenarios {
         let off = relays.set_relay_state(case.zone, false);
         check(case, "off", off, case.off)?;
 
-        test_assert_eq!(relays.zone_state(case.zone), Some(case.state.zone), "zone state");
-        test_assert_eq!(relays.critical_fault(), case.state.critical, "critical fault");
+        test_assert_eq!(relays.fault(case.zone), case.state, "fault");
         Ok(())
     }
 
@@ -272,7 +262,7 @@ mod scenarios {
     fn zone_reset(relays: &Relays) -> Result<()> {
         inject(&["fault 2 short"])?;
         test_assert_eq!(relays.set_relay_state(Relay1, true), Refused);
-        test_assert_eq!(relays.zone_state(Relay1), Some(ZoneState::Blocking(ZoneFault::Short)));
+        test_assert_eq!(relays.fault(Relay1), SHORT);
 
         // Shield repaired, Relays not told: still refused, K5 left open
         inject(&["shield reset"])?;
@@ -283,7 +273,7 @@ mod scenarios {
         test_assert_eq!(relays.set_relay_state(Relay0, false), Done);
 
         test_assert!(relays.reset_zone(Relay1));
-        test_assert_eq!(relays.zone_state(Relay1), Some(ZoneState::Ok));
+        test_assert_eq!(relays.fault(Relay1), NONE);
         test_assert_eq!(relays.set_relay_state(Relay1, true), Done);
         test_assert_eq!(relays.set_relay_state(Relay1, false), Done);
         Ok(())
@@ -305,7 +295,7 @@ mod scenarios {
     fn critical_latch(relays: &Relays) -> Result<()> {
         inject(&["fault 1 welded"])?;
         test_assert_eq!(relays.set_relay_state(Relay0, true), Refused);
-        test_assert_eq!(relays.critical_fault(), Some(CriticalFault::ZoneWelded(Relay0)));
+        test_assert_eq!(relays.fault(Relay0), WELDED);
 
         inject(&["shield reset", "fault master short"])?;
         for zone in [Relay0, Relay1, Relay2, Relay3] {
@@ -318,9 +308,9 @@ mod scenarios {
         test_assert!(!OC_TRIPPED.load(Ordering::Acquire), "K5 closed after reset_zone");
 
         relays.reset_faults();
-        test_assert_eq!(relays.critical_fault(), None);
+        test_assert_eq!(relays.fault(Relay1), NONE);
         test_assert_eq!(relays.set_relay_state(Relay1, true), Refused);
-        test_assert_eq!(relays.critical_fault(), Some(CriticalFault::MasterShort), "probe: K5 closed");
+        test_assert_eq!(relays.fault(Relay1), MV_SHORT, "probe: K5 closed");
         Ok(())
     }
 

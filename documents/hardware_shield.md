@@ -317,6 +317,27 @@ Regole:
 - L'avviso di circuito aperto deve tenere conto di MV, che passa dallo stesso sensore: va
   confrontato con la corrente misurata con solo K5 acceso.
 
+#### Livelli di criticità nel firmware
+
+I guasti sono un solo enum, `ZoneFault` (`main/src/traits/relays.rs`). La cifra esadecimale alta
+del valore è il livello di criticità (`ZoneFault::level()`):
+
+| Livello | Guasti (valore) | Reazione |
+|---|---|---|
+| `WARNING` (1) | `OpenCircuit` (0x10) | avviso sulla zona, l'irrigazione continua; si aggiorna a ogni accensione |
+| `ZONE` (2) | `Short` (0x20), `NoClose` (0x21) | la zona è rifiutata fino al reset; le altre zone partono |
+| `SYSTEM` (3) | `RestCurrent` (0x30), `ZoneWelded` (0x31), `MasterShort` (0x32), `Overcurrent` (0x33) | ogni zona è rifiutata fino al reset, prima ancora di toccare K5 |
+
+- `WARNING` e `ZONE` sono salvati per zona, `SYSTEM` in un unico latch globale che conserva il
+  primo guasto. `Relays::fault(zone)` restituisce il guasto di sistema, se presente, altrimenti
+  quello della zona.
+- `ZoneWelded` non indica la zona incollata: la zona compare solo nel log.
+- `MasterShort` (corto di MV con solo K5) e `Overcurrent` (`OcFault` senza zone chiuse) non sono
+  nella tabella del §7: sono scelte del firmware, da confermare.
+- Reset manuale: `Relays::reset_zone(zone)` azzera il guasto della zona, ma un guasto `SYSTEM`
+  resta; `Relays::reset_faults()` azzera tutto. Pannello, comando AT e Home Assistant non le
+  chiamano ancora (`documents/todo.md`, punti 1a–1c).
+
 ### 7.1 Sequenze di comando e lettura dei segnali
 
 Guida per il firmware che implementa le regole del §7. Le polarità vengono da `GPIO_CONFIGS`
