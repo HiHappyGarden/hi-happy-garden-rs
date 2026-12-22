@@ -299,13 +299,13 @@ Restano interni: Cyw43Led (WL_GPIO0) e InternalTemp (ADC4).
 Ogni zona ha un proprio stato di guasto. Le soglie sono configurabili; i valori di partenza
 vanno tarati sulle valvole reali.
 
-| Guasto | Condizione | Reazione |
-|---|---|---|
-| **Corto** | `OcFault` attivo, oppure corrente efficace > circa 1 A dopo lo spunto (finestra di 150–300 ms dall'accensione) | spegne la zona e K5, zona in guasto **bloccante**, si salta alla zona successiva |
-| **Circuito aperto** | zona accesa e corrente < circa 50 mA dopo lo spunto | avviso; l'irrigazione continua |
-| **Relè non chiude** | comando ON, feedback inattivo dopo l'antirimbalzo (circa 100 ms) | zona in guasto, si salta alla successiva |
-| **Relè incollato** | comando OFF, feedback ancora attivo, oppure corrente > soglia a riposo con nessuna zona accesa | **apre K5**, errore critico, irrigazione sospesa |
-| **24 V assente** | `SupplySense` sotto soglia | partenze sospese; nessuna zona in guasto |
+| Guasto | Condizione | Reazione | Livello di pericolo |
+|---|---|---|---|
+| **Corto** | `OcFault` attivo, oppure corrente efficace > circa 1 A dopo lo spunto (finestra di 150–300 ms dall'accensione) | spegne la zona e K5, zona in guasto **bloccante**, si salta alla zona successiva | `ZONE` (2) — `Short` |
+| **Circuito aperto** | zona accesa e corrente < circa 50 mA dopo lo spunto | avviso; l'irrigazione continua | `WARNING` (1) — `OpenCircuit` |
+| **Relè non chiude** | comando ON, feedback inattivo dopo l'antirimbalzo (circa 100 ms) | zona in guasto, si salta alla successiva | `ZONE` (2) — `NoClose` |
+| **Relè incollato** | comando OFF, feedback ancora attivo, oppure corrente > soglia a riposo con nessuna zona accesa | **apre K5**, errore critico, irrigazione sospesa | `SYSTEM` (3) — `ZoneWelded` / `RestCurrent` |
+| **24 V assente** | `SupplySense` sotto soglia | partenze sospese; nessuna zona in guasto | nessuno (nessun `ZoneFault`, solo log) |
 
 Regole:
 
