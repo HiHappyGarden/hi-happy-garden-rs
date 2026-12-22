@@ -18,7 +18,7 @@
  *
  ***************************************************************************/
 
-use osal_rs::utils::OsalRsBool;
+use osal_rs::utils::Result;
 
 use crate::drivers::platform::GpioPeripheral;
 
@@ -28,6 +28,13 @@ use crate::drivers::platform::GpioPeripheral;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ZoneFault {
+
+    UnhandledError = 0x00,
+    NotZoneRelay = 0x01,
+    GPIOFail = 0x02,
+    NotAllZonesAreOff = 0x04,
+    
+
     /// [`WARNING`](Self::WARNING): current under the open circuit
     /// threshold at the last switch-on
     OpenCircuit = 0x10,
@@ -58,7 +65,9 @@ impl ZoneFault {
     /// Every zone is refused until a reset
     pub const SYSTEM: u8 = 3;
 
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 9] = [
+        Self::UnhandledError,
+        Self::GPIOFail,
         Self::OpenCircuit,
         Self::Short,
         Self::NoClose,
@@ -81,7 +90,7 @@ impl ZoneFault {
 
 
 pub trait Relays {
-  fn set_relay_state(&self, relay_index: GpioPeripheral, state: bool) -> OsalRsBool;
+  fn set_relay_state(&self, relay_index: GpioPeripheral, state: bool) -> Result<(), ZoneFault>;
 
   fn turn_off_all_relays(&self) {
       self.set_relay_state(GpioPeripheral::Relay0, false);

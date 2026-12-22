@@ -38,7 +38,7 @@ use at_parser_rs::context::AtContext;
 use osal_rs::{log_error, log_info};
 use osal_rs::os::types::{EventBits, StackType, UBaseType};
 use osal_rs::os::{BytesHasLen, QueueStreamed, QueueStreamedFn as _, Thread, ThreadFn as _, ToTick, Mutex, MutexFn as _, System};
-use osal_rs::utils::{Error, OnceBox, OsalRsBool, Result};
+use osal_rs::utils::{Error, OnceBox, Result};
 use osal_rs_serde::{Deserialize, Serialize};
 use osal_rs::utils::Bytes;
 
@@ -356,7 +356,7 @@ impl Sprinkler {
             ZoneRelay::Relay2 => GpioPeripheral::Relay2,
             ZoneRelay::Relay3 => GpioPeripheral::Relay3,
         };
-        Relays::shared().set_relay_state(gpio, on) == OsalRsBool::True
+        Relays::shared().set_relay_state(gpio, on).is_ok()
     }
 
     /// Handles [`StatusFlag::DisbursementForcedStop`]: closes every relay,
