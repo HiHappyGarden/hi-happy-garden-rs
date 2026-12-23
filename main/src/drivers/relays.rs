@@ -24,6 +24,7 @@ pub(super) mod tests;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 
+use osal_rs::os::types::EventBits;
 use osal_rs::{log_error, log_info, log_warning};
 use osal_rs::os::{System};
 use osal_rs::utils::{OsalRsBool, Result};
@@ -31,16 +32,46 @@ use osal_rs::utils::{OsalRsBool, Result};
 use crate::drivers::gpio::{Gpio, InterruptType};
 use crate::drivers::platform::{GPIO_CONFIG_SIZE, GpioPeripheral};
 use crate::traits::relays::{ZoneFault, Relays as RaleayFn};
+use crate::traits::signal::Signal;
 use crate::traits::state::Initializable;
 
 const APP_TAG: &str = "Relays";
 
 
+use crate::define_signal;
+
+define_signal!(ZoneFaultSignal, ZONE_FAULT_SIGNAL);
+
+impl ZoneFaultSignal {
+    
+    pub(crate) fn set(bits: EventBits, callback:  fn(bits: EventBits)) -> EventBits {
+        let ret = <ZoneFaultSignal as Signal>::set(bits);
+        callback(bits);
+        ret
+    }
+
+    pub(crate) fn set_from_isr(bits: EventBits, callback:  fn(bits: EventBits)) -> Result<()> {
+        let ret = <ZoneFaultSignal as Signal>::set_from_isr(bits);
+        callback(bits);
+        ret
+    }
+    
+    pub(crate) fn clear(bits: EventBits, callback:  fn(bits: EventBits)) -> EventBits{
+        let ret = <ZoneFaultSignal as Signal>::clear(bits);
+        callback(bits);
+        ret
+    }
+    
+    pub(crate) fn clear_from_isr(bits: EventBits, callback:  fn(bits: EventBits)) -> Result<()> {
+        let ret = <ZoneFaultSignal as Signal>::clear_from_isr(bits);
+        callback(bits);
+        ret
+    }
+    
+}
 
 
-
-// Thresholds of documents/hardware_shield.md §7.1, from the nominal values:
-// to be calibrated on the bench
+static Thread 
 
 /// Feedback debounce, the RC filter settles in about 10 ms
 const FEEDBACK_SETTLE: Duration = Duration::from_millis(100);
@@ -56,14 +87,7 @@ const SHORT_CURRENT_COUNTS: u32 = 328;
 /// `SupplySense` counts of a 20 V DC bus, the buck minimum input
 const MIN_SUPPLY_COUNTS: u32 = 1_880;
 
-// const ZONES: [ZoneStatus; 4] = [
-//     ZoneStatus::new(GpioPeripheral::Relay0),
-//     ZoneStatus::new(GpioPeripheral::Relay1),
-//     ZoneStatus::new(GpioPeripheral::Relay2),
-//     ZoneStatus::new(GpioPeripheral::Relay3),
-// ];
-
-pub struct Relays(Gpio<{GPIO_CONFIG_SIZE}>);
+pub(crate) struct Relays(Gpio<{GPIO_CONFIG_SIZE}>);
 
 /// Outputs closed through [`Relays::write`], one bit per relay (see
 /// [`Relays::output_bit`]). `Gpio::read` does not serve outputs, so this is
@@ -97,7 +121,7 @@ extern "C" fn oc_fault_callback() {
 }
 
 impl Initializable for Relays {
-    fn init(&mut self) -> osal_rs::utils::Result<()> {
+    fn init(&mut self) -> Result<()> {
         log_info!(APP_TAG, "Init relays");
 
         let enabled = self.load_feedback_mode()?;
