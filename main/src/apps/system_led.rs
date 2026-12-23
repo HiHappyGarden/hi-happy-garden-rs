@@ -24,6 +24,7 @@ use core::time::Duration;
 use osal_rs::log_info;
 use osal_rs::os::{System, Thread, ThreadFn};
 use osal_rs::os::types::{EventBits, StackType};
+use osal_rs::utils::Result;
 
 use crate::apps::sprinkler::DISBURSEMENT_MASK;
 use crate::drivers::platform::ThreadPriority;
@@ -75,7 +76,7 @@ const COLOR_OFF: Color = Color::new(0, 0, 0);
 
 
  impl Initializable for SystemLed {
-    fn init(&mut self) -> osal_rs::utils::Result<()> {
+    fn init(&mut self) -> Result<()> {
         log_info!(APP_TAG, "Init system led");
 
         self.thread = self.thread.spawn_simple( move || {
