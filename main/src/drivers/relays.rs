@@ -21,7 +21,7 @@
 #[cfg(feature = "tests")]
 pub(super) mod tests;
 
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 
 use osal_rs::{log_error, log_info, log_warning};
@@ -36,21 +36,7 @@ use crate::traits::state::Initializable;
 const APP_TAG: &str = "Relays";
 
 
-struct ZoneStatus {
-    gpio: GpioPeripheral,
-    enabled: bool,
-    fault: Option<ZoneFault>
-}
 
-impl ZoneStatus {
-    const fn new(gpio: GpioPeripheral) -> Self {
-        Self { 
-            gpio, 
-            enabled: false, 
-            fault: None 
-        }
-    }
-}
 
 
 // Thresholds of documents/hardware_shield.md §7.1, from the nominal values:
@@ -70,12 +56,12 @@ const SHORT_CURRENT_COUNTS: u32 = 328;
 /// `SupplySense` counts of a 20 V DC bus, the buck minimum input
 const MIN_SUPPLY_COUNTS: u32 = 1_880;
 
-const ZONES: [ZoneStatus; 4] = [
-    ZoneStatus::new(GpioPeripheral::Relay0),
-    ZoneStatus::new(GpioPeripheral::Relay1),
-    ZoneStatus::new(GpioPeripheral::Relay2),
-    ZoneStatus::new(GpioPeripheral::Relay3),
-];
+// const ZONES: [ZoneStatus; 4] = [
+//     ZoneStatus::new(GpioPeripheral::Relay0),
+//     ZoneStatus::new(GpioPeripheral::Relay1),
+//     ZoneStatus::new(GpioPeripheral::Relay2),
+//     ZoneStatus::new(GpioPeripheral::Relay3),
+// ];
 
 pub struct Relays(Gpio<{GPIO_CONFIG_SIZE}>);
 
@@ -257,7 +243,8 @@ impl Relays {
 
     /// Position of a zone relay in [`ZONES`].
     fn zone_index(zone: GpioPeripheral) -> Option<usize> {
-        ZONES.iter().position(|z| *z == zone)
+        // ZONES.iter().position(|z| *z == zone)
+        Some(1)
     }
 
     /// Reads `FaultBackEnabled` into [`FEEDBACK_ENABLED`] and returns it.
@@ -481,14 +468,15 @@ impl Relays {
     /// The first zone, `except` aside, whose output is live (feedback low).
     /// A failed read counts as live, the safe side.
     fn live_zone(&self, except: Option<GpioPeripheral>) -> Option<GpioPeripheral> {
-        ZONES
-            .into_iter()
-            .filter(|zone| Some(zone.gpio) != except)
-            .find(|zone| {
-                Self::get_relay_feedback(zone.gpio)
-                    .is_some_and(|fb| self.0.read(&fb).unwrap_or(0) == 0)
-            })
-            .map(|it| it.gpio)
+        // ZONES
+        //     .into_iter()
+        //     .filter(|zone| Some(zone.gpio) != except)
+        //     .find(|zone| {
+        //         Self::get_relay_feedback(zone.gpio)
+        //             .is_some_and(|fb| self.0.read(&fb).unwrap_or(0) == 0)
+        //     })
+        //     .map(|it| it.gpio)
+        Some(GpioPeripheral::Relay0)
     }
 
     /// Samples the valve current once per tick over [`CURRENT_WINDOW`].
