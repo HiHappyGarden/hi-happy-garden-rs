@@ -119,7 +119,7 @@ impl AppMain {
             hardware,
             display,
             wifi: Wifi::shared(),
-            parser: Parser::shared(),
+            parser: Parser::new(),
             system_led: SystemLed::new(),
             sprinkler: Sprinkler::new()
         }
