@@ -420,23 +420,42 @@ zona incollata viene rilevata al passo 1, mentre K5 alimenta ancora il bus.
 | Corrente a riposo con tutti i relè aperti (accensione, passo 0) | `RestCurrent` | K5 aperto, tutte le zone bloccate fino al reset |
 | 24 V assenti (accensione, passo 1) | `NoSupply` | partenza sospesa; ritornato, non salvato: nessun reset quando i 24 V tornano |
 | `OcFault` = 0 a riposo (accensione, passo 1) | `Overcurrent` | partenza rifiutata, tutte le zone bloccate fino al reset |
-| Zona viva senza comando (accensione, passi 1–3; spegnimento, passo 1) | `ZoneWelded` | K5 aperto, tutte le zone bloccate fino al reset |
+| Zona viva senza comando con K5 chiuso (accensione, passi 2–3; spegnimento, passo 1) | `ZoneWelded` | K5 aperto, tutte le zone bloccate fino al reset |
 | `OcFault` = 0 con solo K5 acceso (accensione, passo 2) | `MasterShort` | K5 aperto, tutte le zone bloccate fino al reset |
 | Feedback della zona inattivo dopo il comando ON (accensione, passo 3) | `NoClose` | zona bloccata fino al reset, si passa alla successiva |
 | `OcFault` = 0 o corrente > 1 A con la zona accesa (accensione, passi 3–4; ISR) | `Short` | zona e K5 aperti, zona bloccata fino al reset, si passa alla successiva |
 | Corrente < 50 mA con la zona accesa (accensione, passo 4) | `OpenCircuit` | solo avviso, l'irrigazione continua |
 | `OcFault` scattato con nessuna zona chiusa (ISR) | `Overcurrent` | K5 aperto, tutte le zone bloccate fino al reset |
+| Zona viva con K5 comandato aperto (accensione, passo 1): incollati sia K5 sia il relè della zona | `MasterWelded` | K5 incollato: nessun modo di togliere tensione alle valvole, tutte le zone bloccate fino al reset |
 | Corrente dopo l'apertura di K5 (spegnimento, passo 2b) | `MasterWelded` | K5 incollato: nessun modo di togliere tensione alle valvole, tutte le zone bloccate fino al reset |
 
-#### Stato del firmware (2026-12-02)
+#### Stato del firmware (2026-12-23)
 
-- `Relays::set_relay_state` (`main/src/drivers/relays.rs`) ignora il risultato della `write` e
-  restituisce `False` per `RelayMaster`.
-- `turn_off_all_relays` (`main/src/traits/relays.rs`), usata da `Relays::init`, non spegne
-  `RelayMaster`.
-- `Sprinkler::set_relay` (`main/src/apps/sprinkler.rs`) scrive direttamente sul GPIO della zona,
-  senza passare da `Relays`, e non comanda mai K5: sullo shield nessuna zona riceverebbe
-  tensione.
+Branch `feat/relay_feedback`, lavoro in corso.
+
+- **Fatto:**
+  - `Relays::set_relay_state` (`main/src/drivers/relays.rs`) accetta solo i relè di zona
+    (`NotZoneRelay` per il resto) e ritorna `Result<(), ZoneFault>`. K5 è comandato solo da `Relays`.
+  - Prima di toccare K5 rifiuta l'accensione di una zona con un guasto di livello ≥ `ZONE`.
+  - L'accensione (`set_state_true`) segue i passi 0–4 del §7.1. Lo spegnimento
+    (`set_state_false`) segue i passi 1 e 2b.
+  - Logica di feedback scelta da `FaultBackEnabled` (GP5, pull-down): basso = attiva; alto = nessun
+    controllo del §7 e K5 mai comandato.
+  - ISR su `OcFault`: apre K5 direttamente (`open_master_from_isr`) e alza `OC_TRIPPED`.
+  - `turn_off_all_relays` spegne le 4 zone tramite `set_relay_state`. `Sprinkler::switch_relay`
+    passa da `Relays::set_relay_state`.
+- **Da fare (TODO nel codice):**
+  - Storage dei guasti: `fault()` ritorna sempre `None`, `set_fault()` e `reset_faults()` sono
+    vuoti. Nessun guasto viene salvato e `OC_TRIPPED` non si azzera mai.
+  - `CLOSED`: `check_all_zones_are_off()` ritorna sempre `true`; `live_zone()` ritorna sempre
+    `Relay0`, quindi con la logica di feedback attiva ogni accensione si ferma al passo 1;
+    `zone_index()` ritorna sempre `1`.
+  - `settle_trip()`: lo scatto dell'ISR non viene attribuito a nessuna zona (`Short` /
+    `Overcurrent`).
+  - `abort()` è commentato dal passo 1 in poi: dopo un guasto K5 e la zona restano chiusi.
+  - Molti ritorni sono ancora `UnhandledError` invece del guasto o di `GPIOFail`.
+  - K5 si apre a ogni spegnimento, non solo dopo l'ultima zona (passo 2a non rispettato).
+  - Passo 5 (controllo durante l'irrigazione) non implementato.
 - `RelayFb*` e `OcFault` sono configurati `NoPull` perché il pull-up è sullo shield. Sulla scheda
   di sviluppo (modulo relè, senza shield) questi pin restano flottanti e leggono valori casuali:
   per lavorarci prima dello shield va abilitato il pull-up interno.
