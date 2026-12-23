@@ -305,7 +305,7 @@ vanno tarati sulle valvole reali.
 | **Circuito aperto** | zona accesa e corrente < circa 50 mA dopo lo spunto | avviso; l'irrigazione continua | `WARNING` (1) — `OpenCircuit` |
 | **Relè non chiude** | comando ON, feedback inattivo dopo l'antirimbalzo (circa 100 ms) | zona in guasto, si salta alla successiva | `ZONE` (2) — `NoClose` |
 | **Relè incollato** | comando OFF, feedback ancora attivo, oppure corrente > soglia a riposo con nessuna zona accesa | **apre K5**, errore critico, irrigazione sospesa | `SYSTEM` (3) — `ZoneWelded` / `RestCurrent` |
-| **24 V assente** | `SupplySense` sotto soglia | partenze sospese; nessuna zona in guasto | nessuno (nessun `ZoneFault`, solo log) |
+| **24 V assente** | `SupplySense` sotto soglia | partenze sospese; nessuna zona in guasto | nessuno: `set_relay_state` ritorna `NoSupply` (0x03), che non viene salvato |
 
 Regole:
 
@@ -326,12 +326,14 @@ del valore è il livello di criticità (`ZoneFault::level()`):
 |---|---|---|
 | `WARNING` (1) | `OpenCircuit` (0x10) | avviso sulla zona, l'irrigazione continua; si aggiorna a ogni accensione |
 | `ZONE` (2) | `Short` (0x20), `NoClose` (0x21) | la zona è rifiutata fino al reset; le altre zone partono |
-| `SYSTEM` (3) | `RestCurrent` (0x30), `ZoneWelded` (0x31), `MasterShort` (0x32), `Overcurrent` (0x33) | ogni zona è rifiutata fino al reset, prima ancora di toccare K5 |
+| `SYSTEM` (3) | `RestCurrent` (0x30), `ZoneWelded` (0x31), `MasterShort` (0x32), `Overcurrent` (0x33), `MasterWelded` (0x34) | ogni zona è rifiutata fino al reset, prima ancora di toccare K5 |
 
 - `WARNING` e `ZONE` sono salvati per zona, `SYSTEM` in un unico latch globale che conserva il
   primo guasto. `Relays::fault(zone)` restituisce il guasto di sistema, se presente, altrimenti
   quello della zona.
 - `ZoneWelded` non indica la zona incollata: la zona compare solo nel log.
+- I valori di livello 0 (`UnhandledError`, `NotZoneRelay`, `GPIOFail`, `NoSupply`,
+  `NotAllZonesAreOff`) non sono guasti: `set_relay_state` li ritorna, ma non vengono salvati.
 - `MasterShort` (corto di MV con solo K5) e `Overcurrent` (`OcFault` senza zone chiuse) non sono
   nella tabella del §7: sono scelte del firmware, da confermare.
 - Reset manuale: `Relays::reset_zone(zone)` azzera il guasto della zona, ma un guasto `SYSTEM`
@@ -385,7 +387,7 @@ volt** di DC bus.
 | # | Azione | Attesa | Verifica | Se fallisce |
 |---|---|---|---|---|
 | 0 | **Calibrazione dell'offset**, con tutti i relè aperti | campionamento di 100 ms | La media di `ValveCurrent` è l'offset (circa 2048); l'RMS attorno all'offset è circa 0 | RMS sopra circa 16 conteggi a riposo: **relè incollato**. Aprire K5, errore critico |
-| 1 | Controlli preliminari | – | `SupplySense` ≥ soglia, `OcFault` = 1, tutti i `RelayFbN` = 1 | 24 V assenti: partenza sospesa, nessuna zona in guasto. `OcFault` = 0: non partire |
+| 1 | Controlli preliminari | – | `SupplySense` ≥ soglia, `OcFault` = 1, tutti i `RelayFbN` = 1 | 24 V assenti: partenza sospesa, nessuna zona in guasto. `OcFault` = 0: non partire, errore critico |
 | 2 | **`RelayMaster` = 1** | circa 100 ms | Tutti i `RelayFbN` **ancora a 1** (K5 da solo non alimenta nessuna zona). Salvare la corrente RMS, che è solo quella di MV, come base per il controllo di circuito aperto | Un `RelayFbN` = 0: **zona N incollata**. `RelayMaster` = 0, errore critico, irrigazione sospesa |
 | 3 | **`Relay0` = 1** | circa 100 ms (antirimbalzo del feedback) | `RelayFb0` = **0**; gli altri `RelayFbN` = 1 | `RelayFb0` = 1: **il relè non chiude** (o il contatto è bruciato). `Relay0` = 0, zona in guasto, si passa alla successiva |
 | 4 | Fine dello spunto | 150–300 ms dal passo 3 | RMS della corrente, meno la base di MV, tra circa 16 e circa 328 conteggi | Oltre circa 328: **corto**. `Relay0` = 0 e `RelayMaster` = 0, guasto bloccante, si passa alla zona successiva. Sotto circa 16: **circuito aperto**, solo un avviso, l'irrigazione continua |
@@ -410,6 +412,21 @@ zona incollata viene rilevata al passo 1, mentre K5 alimenta ancora il bus.
 | **24 V assenti** | `SupplySense` sotto soglia, in polling (per esempio ogni secondo) | Partenze sospese; i feedback a 1 non sono un guasto del relè |
 | **Relè incollato a riposo** **[proposta]** | Periodicamente, con tutto spento: corrente RMS circa 0 | Con K5 aperto un relè di zona incollato **non si vede dal feedback**, perché il bus non è alimentato: lo rileva il passo 2 dell'accensione |
 | **K5 incollato** **[proposta, opzionale]** | All'avvio, con K5 = 0: accendere una zona per circa 100 ms e verificare che il suo `RelayFbN` resti a 1 | `RelayFbN` = 0: K5 incollato. Il controllo apre per un attimo la valvola di quella zona |
+
+#### Guasti per evento
+
+| Evento | Costante | Cosa succede |
+|---|---|---|
+| Corrente a riposo con tutti i relè aperti (accensione, passo 0) | `RestCurrent` | K5 aperto, tutte le zone bloccate fino al reset |
+| 24 V assenti (accensione, passo 1) | `NoSupply` | partenza sospesa; ritornato, non salvato: nessun reset quando i 24 V tornano |
+| `OcFault` = 0 a riposo (accensione, passo 1) | `Overcurrent` | partenza rifiutata, tutte le zone bloccate fino al reset |
+| Zona viva senza comando (accensione, passi 1–3; spegnimento, passo 1) | `ZoneWelded` | K5 aperto, tutte le zone bloccate fino al reset |
+| `OcFault` = 0 con solo K5 acceso (accensione, passo 2) | `MasterShort` | K5 aperto, tutte le zone bloccate fino al reset |
+| Feedback della zona inattivo dopo il comando ON (accensione, passo 3) | `NoClose` | zona bloccata fino al reset, si passa alla successiva |
+| `OcFault` = 0 o corrente > 1 A con la zona accesa (accensione, passi 3–4; ISR) | `Short` | zona e K5 aperti, zona bloccata fino al reset, si passa alla successiva |
+| Corrente < 50 mA con la zona accesa (accensione, passo 4) | `OpenCircuit` | solo avviso, l'irrigazione continua |
+| `OcFault` scattato con nessuna zona chiusa (ISR) | `Overcurrent` | K5 aperto, tutte le zone bloccate fino al reset |
+| Corrente dopo l'apertura di K5 (spegnimento, passo 2b) | `MasterWelded` | K5 incollato: nessun modo di togliere tensione alle valvole, tutte le zone bloccate fino al reset |
 
 #### Stato del firmware (2026-12-02)
 
