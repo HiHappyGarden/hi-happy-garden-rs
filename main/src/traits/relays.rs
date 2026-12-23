@@ -32,6 +32,9 @@ pub enum ZoneFault {
     UnhandledError = 0x00,
     NotZoneRelay = 0x01,
     GPIOFail = 0x02,
+    /// `SupplySense` under threshold: start suspended. Returned, never
+    /// stored: the 24 V coming back is not a fault to reset (§7)
+    NoSupply = 0x03,
     NotAllZonesAreOff = 0x04,
     
 
@@ -54,6 +57,10 @@ pub enum ZoneFault {
     /// [`SYSTEM`](Self::SYSTEM): `OcFault` tripped with no closed zone to
     /// blame it on
     Overcurrent = 0x33,
+    /// [`SYSTEM`](Self::SYSTEM): the master relay is welded: valve
+    /// current with K5 opened after the last zone (§7.1 switching off,
+    /// step 2b), or a zone live with K5 commanded open (switching on, step 1)
+    MasterWelded = 0x34,
 }
 
 impl ZoneFault {
@@ -65,7 +72,7 @@ impl ZoneFault {
     /// Every zone is refused until a reset
     pub const SYSTEM: u8 = 3;
 
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::UnhandledError,
         Self::GPIOFail,
         Self::OpenCircuit,
@@ -75,6 +82,7 @@ impl ZoneFault {
         Self::ZoneWelded,
         Self::MasterShort,
         Self::Overcurrent,
+        Self::MasterWelded,
     ];
 
     /// Criticality level: [`WARNING`](Self::WARNING),

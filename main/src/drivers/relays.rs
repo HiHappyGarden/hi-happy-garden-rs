@@ -361,15 +361,17 @@ impl Relays {
         let supply = self.0.read(&GpioPeripheral::SupplySense).unwrap_or(0);
         if supply < MIN_SUPPLY_COUNTS {
             log_warning!(APP_TAG, "No 24 V ({} counts): start suspended", supply);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return Err(ZoneFault::NoSupply)
         }
         if self.overcurrent() {
             log_error!(APP_TAG, "Overcurrent active at rest: not starting");
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            self.set_fault(relay_index, Some(ZoneFault::Overcurrent));
+            return Err(ZoneFault::Overcurrent)
         }
         if let Some(zone) = self.live_zone(None) {
-            log_error!(APP_TAG, "Zone {:?} live without K5: relays welded", zone);
-            self.set_fault(relay_index, Some(ZoneFault::ZoneWelded));
+            // K5 commanded open: a live zone means K5 is welded too
+            log_error!(APP_TAG, "Zone {:?} live without K5: master and zone relays welded", zone);
+            self.set_fault(relay_index, Some(ZoneFault::MasterWelded));
             //return self.abort(relay_index);
             return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
         }
@@ -534,13 +536,24 @@ impl Relays {
             return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
         }
 
-        //TODO: not impl
-        // The last zone is off: nothing left for K5 to feed
-        // let zones = CLOSED.load(Ordering::Acquire) & !Self::output_bit(GpioPeripheral::RelayMaster).unwrap_or(0);
-        // if zones == 0 && self.write(GpioPeripheral::RelayMaster, false) == OsalRsBool::False {
-        //     log_error!(APP_TAG, "Failed to set relay master to 0");
-        //     return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
-        // }
+        // Step 2b: one zone at a time, so this was the last one and K5 has
+        // nothing left to feed. TODO: open K5 only when CLOSED has no zone
+        // left, once CLOSED is implemented
+        if self.write(GpioPeripheral::RelayMaster, false) == OsalRsBool::False {
+            log_error!(APP_TAG, "Failed to set relay master to 0");
+            return Err(ZoneFault::GPIOFail)
+        }
+        System::delay_with_to_tick(FEEDBACK_SETTLE);
+
+        // With every relay open no valve may draw current: the RMS around
+        // the mean needs no offset. A failed read is taken as welded, the
+        // safe side
+        let rest = self.measure_current(None).map_or(u32::MAX, |(_, rms)| rms);
+        if rest > MIN_CURRENT_COUNTS {
+            log_error!(APP_TAG, "Current with K5 open ({} counts): master relay welded", rest);
+            self.set_fault(relay_index, Some(ZoneFault::MasterWelded));
+            return Err(ZoneFault::MasterWelded)
+        }
 
         Ok(())
     }
