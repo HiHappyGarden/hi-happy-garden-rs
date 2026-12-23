@@ -30,7 +30,7 @@ use crate::{define_signal, traits::relays::ZoneFault};
 define_signal!(ErrorSignal, ERROR_SIGNAL);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
+#[repr(usize)]
 pub(in crate::apps) enum ErrorFlag {
     None = 0x00,
     NTP = 0x01,
@@ -38,24 +38,24 @@ pub(in crate::apps) enum ErrorFlag {
     Display = 0x04,
     #[allow(unused)]
     DisplayHeader = 0x08,
-    UnhandledError = ZoneFault::UnhandledError as u32,
-    NotZoneRelay = ZoneFault::NotZoneRelay as u32,
-    GPIOFail = ZoneFault::GPIOFail as u32,
-    NoSupply = ZoneFault::NoSupply as u32,
-    NotAllZonesAreOff = ZoneFault::NotAllZonesAreOff as u32,
-    OpenCircuit = ZoneFault::OpenCircuit as u32,
-    Short = ZoneFault::Short as u32,
-    NoClose = ZoneFault::NoClose as u32,
-    RestCurrent = ZoneFault::RestCurrent as u32,
-    ZoneWelded = ZoneFault::ZoneWelded as u32,
-    MasterShort = ZoneFault::MasterShort as u32,
-    Overcurrent = ZoneFault::Overcurrent as u32,
-    MasterWelded = ZoneFault::MasterWelded as u32,
+    UnhandledError = ZoneFault::UnhandledError as usize,
+    NotZoneRelay = ZoneFault::NotZoneRelay as usize,
+    GPIOFail = ZoneFault::GPIOFail as usize,
+    NoSupply = ZoneFault::NoSupply as usize,
+    NotAllZonesAreOff = ZoneFault::NotAllZonesAreOff as usize,
+    OpenCircuit = ZoneFault::OpenCircuit as usize,
+    Short = ZoneFault::Short as usize,
+    NoClose = ZoneFault::NoClose as usize,
+    RestCurrent = ZoneFault::RestCurrent as usize,
+    ZoneWelded = ZoneFault::ZoneWelded as usize,
+    MasterShort = ZoneFault::MasterShort as usize,
+    Overcurrent = ZoneFault::Overcurrent as usize,
+    MasterWelded = ZoneFault::MasterWelded as usize,
 }
 
 impl ErrorFlag {
-    /// Every flag, used to decode [`EventBits`] without repeating the values.
-    const ALL: [Self; 18] = [
+
+    pub(super) const ALL: [Self; 18] = [
         Self::None,
         Self::NTP,
         Self::DateTime,

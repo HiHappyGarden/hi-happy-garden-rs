@@ -47,28 +47,35 @@ pub(in crate::apps) enum DisplayFlag {
     Draw = 0x00_80_00_00, // Special flag to indicate that the display should be redrawn by user command
 }
 
+impl DisplayFlag {
+    
+    pub(super) const ALL: [Self; 17] = [
+        Self::None,
+        Self::ButtonPressed,
+        Self::ButtonReleased,
+        Self::EncoderButtonPressed,
+        Self::EncoderButtonReleased,
+        Self::EncoderRotatedClockwise,
+        Self::EncoderRotatedCounterClockwise,
+        Self::WifiStatusUnknown,
+        Self::WifiStatusExcellent,
+        Self::WifiStatusGood,
+        Self::WifiStatusFair,
+        Self::WifiStatusWeak,
+        Self::WifiStatusNoSignal,
+        Self::Sleep,
+        Self::Disbursement,
+        Self::DrawInternal,
+        Self::Draw
+    ];
+}
+
 impl From<EventBits> for DisplayFlag {
     fn from(value: EventBits) -> Self {
-        use DisplayFlag::*;
-        match value {
-            0x01 => ButtonPressed,
-            0x02 => ButtonReleased,
-            0x04 => EncoderButtonPressed,
-            0x08 => EncoderButtonReleased,
-            0x10 => EncoderRotatedClockwise,
-            0x20 => EncoderRotatedCounterClockwise,
-            0x40 => WifiStatusUnknown,
-            0x80 => WifiStatusExcellent,
-            0xC0 => WifiStatusGood,
-            0x01_00 => WifiStatusFair,
-            0x01_40 => WifiStatusWeak,
-            0x01_80 => WifiStatusNoSignal,
-            0x02_00 => Sleep,
-            0x04_00 => Disbursement,
-            0x00_40_00_00 => DrawInternal,
-            0x00_80_00_00 => Draw,
-            _ => None, // Default case, can be adjusted as needed
-        }
+        Self::ALL
+            .into_iter()
+            .find(|flag| *flag as EventBits == value)
+            .unwrap_or(Self::None)
     }
 }
 

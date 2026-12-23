@@ -53,34 +53,40 @@ pub(in crate::apps) enum StatusFlag {
     UserLogged = 0x00_80_00_00,
 }
 
+impl StatusFlag {
+
+    pub(super) const ALL: [Self; 22] = [
+        Self::None,
+        Self::Startup,
+        Self::EnableSystemHandler,
+        Self::EnableSession,
+        Self::EnableParser,
+        Self::EnableDisplay,
+        Self::CheckConfig,
+        Self::EnableWifi,
+        Self::Ready,
+        Self::WifiReady,
+        Self::Error,
+        Self::Reset,
+        Self::NtpError,
+        Self::DisbursementZoneRelay0,
+        Self::DisbursementZoneRelay1,
+        Self::DisbursementZoneRelay2,
+        Self::DisbursementZoneRelay3,
+        Self::DisbursementForcedStop,
+        Self::SystemCmd,
+        Self::MqttCmd,
+        Self::UartCmd,
+        Self::UserLogged,
+    ];
+}
+
 impl From<EventBits> for StatusFlag {
     fn from(value: EventBits) -> Self {
-        use StatusFlag::*;
-        match value {
-            0x00 => None,
-            0x01 => Startup,
-            0x02 => EnableSystemHandler,
-            0x04 => EnableSession,
-            0x08 => EnableParser,
-            0x10 => EnableDisplay,
-            0x20 => CheckConfig,
-            0x40 => EnableWifi,
-            0x80 => Ready,
-            0x01_00 => WifiReady,
-            0x02_00 => Error,
-            0x04_00 => Reset,
-            0x08_00 => NtpError,
-            0x10_00 => DisbursementZoneRelay0,
-            0x20_00 => DisbursementZoneRelay1,
-            0x40_00 => DisbursementZoneRelay2,
-            0x80_00 => DisbursementZoneRelay3,
-            0x01_00_00 => DisbursementForcedStop,
-            0x00_10_00_00 => SystemCmd,
-            0x00_20_00_00 => MqttCmd,
-            0x00_40_00_00 => UartCmd, 
-            0x00_80_00_00 => UserLogged,
-            _ => None, // Default case, can be adjusted as needed
-        }
+        Self::ALL
+            .into_iter()
+            .find(|flag| *flag as EventBits == value)
+            .unwrap_or(Self::None)
     }
 }
 

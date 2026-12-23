@@ -26,7 +26,7 @@ use crate::drivers::platform::GpioPeripheral;
 /// its value is its criticality level, see [`ZoneFault::level`]; 0 is
 /// kept for no fault in the fault storage of `drivers::relays::Relays`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
+#[repr(usize)]
 pub enum ZoneFault {
 
     UnhandledError = 0x10,
