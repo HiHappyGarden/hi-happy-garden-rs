@@ -91,9 +91,9 @@ fn test_output_pin_map() -> Result<()> {
     let relays = Relays::shared();
     let peripherals = [GpioPeripheral::Relay0, GpioPeripheral::Relay1, GpioPeripheral::Relay2, GpioPeripheral::Relay3];
     for (peripheral, pin) in peripherals.into_iter().zip(board::RELAYS) {
-        test_assert_eq!(relays.set_relay_state(peripheral, true), OsalRsBool::True);
+        test_assert_eq!(relays.set_relay_state(peripheral, true), Ok(()));
         let on = gpio::output_level(pin);
-        relays.set_relay_state(peripheral, false);
+        let _ = relays.set_relay_state(peripheral, false);
         test_assert_eq!(on, Some(true), "{peripheral:?} not on GPIO {pin}");
         test_assert_eq!(gpio::output_level(pin), Some(false));
     }

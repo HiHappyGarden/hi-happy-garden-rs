@@ -347,13 +347,13 @@ impl Relays {
         // Step 0: offset calibration, nothing may draw current at rest
         let Some((offset, rest)) = self.measure_current(None) else {
             log_error!(APP_TAG, "Valve current not readable, not starting");
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return Err(ZoneFault::NotZoneRelay) //todo: back right ZoneFault
         };
         if rest > MIN_CURRENT_COUNTS {
             log_error!(APP_TAG, "Current at rest ({} counts): relay welded", rest);
             self.set_fault(relay_index, Some(ZoneFault::RestCurrent));
             self.abort(relay_index);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return Err(ZoneFault::RestCurrent) //todo: back right ZoneFault
         }
 
         // Step 1: preliminary checks. A trip left by an earlier run is
@@ -373,7 +373,7 @@ impl Relays {
             log_error!(APP_TAG, "Zone {:?} live without K5: master and zone relays welded", zone);
             self.set_fault(relay_index, Some(ZoneFault::MasterWelded));
             //return self.abort(relay_index);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return Err(ZoneFault::MasterWelded) //todo: back right ZoneFault
         }
 
         // Step 2: K5 alone feeds no zone
@@ -387,13 +387,13 @@ impl Relays {
             log_error!(APP_TAG, "Overcurrent with K5 alone: master valve shorted");
             self.set_fault(relay_index, Some(ZoneFault::MasterShort));
             //return self.abort(relay_index);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return Err(ZoneFault::MasterShort) //todo: back right ZoneFault
         }
         if let Some(zone) = self.live_zone(None) {
             log_error!(APP_TAG, "Zone {:?} live with K5 alone: relay welded", zone);
             self.set_fault(relay_index, Some(ZoneFault::ZoneWelded));
             //return self.abort(relay_index);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return Err(ZoneFault::ZoneWelded) //todo: back right ZoneFault
         }
         // Past the master valve inrush, its current is the open circuit base
         System::delay_with_to_tick(INRUSH_END - FEEDBACK_SETTLE);
@@ -415,19 +415,19 @@ impl Relays {
             log_error!(APP_TAG, "Overcurrent on {:?}: zone shorted", relay_index);
             self.set_fault(relay_index, Some(ZoneFault::Short));
             //return self.abort(relay_index);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return Err(ZoneFault::Short) //todo: back right ZoneFault
         }
         if self.0.read(&relay_fb).unwrap_or(1) == 1 {
             log_error!(APP_TAG, "Relay {:?} not closing: no voltage on the zone", relay_index);
             self.set_fault(relay_index, Some(ZoneFault::NoClose));
             // return self.abort(relay_index);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return Err(ZoneFault::NoClose) //todo: back right ZoneFault
         }
         if let Some(zone) = self.live_zone(Some(relay_index)) {
             log_error!(APP_TAG, "Zone {:?} live too: relay welded", zone);
             self.set_fault(relay_index, Some(ZoneFault::ZoneWelded));
             //return self.abort(relay_index);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return Err(ZoneFault::ZoneWelded) //todo: back right ZoneFault
         }
 
         // Step 4: end of the inrush, the zone current alone

@@ -65,12 +65,25 @@ const STATUS_FLAGS: [StatusFlag; 17] = [
     StatusFlag::UserLogged,
 ];
 
-const ERROR_FLAGS: [ErrorFlag; 5] = [
+const ERROR_FLAGS: [ErrorFlag; 18] = [
     ErrorFlag::None,
     ErrorFlag::NTP,
     ErrorFlag::DateTime,
     ErrorFlag::Display,
     ErrorFlag::DisplayHeader,
+    ErrorFlag::UnhandledError,
+    ErrorFlag::NotZoneRelay,
+    ErrorFlag::GPIOFail,
+    ErrorFlag::NoSupply,
+    ErrorFlag::NotAllZonesAreOff,
+    ErrorFlag::OpenCircuit,
+    ErrorFlag::Short,
+    ErrorFlag::NoClose,
+    ErrorFlag::RestCurrent,
+    ErrorFlag::ZoneWelded,
+    ErrorFlag::MasterShort,
+    ErrorFlag::Overcurrent,
+    ErrorFlag::MasterWelded,
 ];
 
 fn test_status_flags() -> Result<()> {

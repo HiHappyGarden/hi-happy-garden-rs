@@ -26,41 +26,41 @@ use crate::drivers::platform::GpioPeripheral;
 /// its value is its criticality level, see [`ZoneFault::level`]; 0 is
 /// kept for no fault in the fault storage of `drivers::relays::Relays`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
+#[repr(u32)]
 pub enum ZoneFault {
 
-    UnhandledError = 0x00,
-    NotZoneRelay = 0x01,
-    GPIOFail = 0x02,
+    UnhandledError = 0x10,
+    NotZoneRelay = 0x20,
+    GPIOFail = 0x40,
     /// `SupplySense` under threshold: start suspended. Returned, never
     /// stored: the 24 V coming back is not a fault to reset (§7)
-    NoSupply = 0x03,
-    NotAllZonesAreOff = 0x04,
+    NoSupply = 0x80,
+    NotAllZonesAreOff = 0x01_00,
     
 
     /// [`WARNING`](Self::WARNING): current under the open circuit
     /// threshold at the last switch-on
-    OpenCircuit = 0x10,
+    OpenCircuit = 0x02_00,
     /// [`ZONE`](Self::ZONE): `OcFault` or current over the short threshold
-    Short = 0x20,
+    Short = 0x04_00,
     /// [`ZONE`](Self::ZONE): switched on, its output never went live
-    NoClose = 0x21,
+    NoClose = 0x08_00,
     /// [`SYSTEM`](Self::SYSTEM): valve current with every relay open
     /// (§7.1 switching on, step 0)
-    RestCurrent = 0x30,
+    RestCurrent = 0x10_00,
     /// [`SYSTEM`](Self::SYSTEM): a zone output live while not commanded,
     /// its relay is welded
-    ZoneWelded = 0x31,
+    ZoneWelded = 0x20_00,
     /// [`SYSTEM`](Self::SYSTEM): `OcFault` with K5 alone, the master
     /// valve is shorted
-    MasterShort = 0x32,
+    MasterShort = 0x40_00,
     /// [`SYSTEM`](Self::SYSTEM): `OcFault` tripped with no closed zone to
     /// blame it on
-    Overcurrent = 0x33,
+    Overcurrent = 0x80_00,
     /// [`SYSTEM`](Self::SYSTEM): the master relay is welded: valve
     /// current with K5 opened after the last zone (§7.1 switching off,
     /// step 2b), or a zone live with K5 commanded open (switching on, step 1)
-    MasterWelded = 0x34,
+    MasterWelded = 0x01_00_00,
 }
 
 impl ZoneFault {
