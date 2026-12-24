@@ -34,6 +34,7 @@ use crate::drivers::platform::{GPIO_CONFIG_SIZE, GpioPeripheral};
 use crate::traits::relays::{ZoneFault, Relays as RaleayFn};
 use crate::traits::signal::Signal;
 use crate::traits::state::Initializable;
+use crate::traits::wifi::WifiStatus::Error;
 
 const APP_TAG: &str = "Relays";
 
@@ -71,7 +72,7 @@ impl ZoneFaultSignal {
 }
 
 
-static Thread 
+//static Thread 
 
 /// Feedback debounce, the RC filter settles in about 10 ms
 const FEEDBACK_SETTLE: Duration = Duration::from_millis(100);
