@@ -125,6 +125,19 @@ impl ZoneFault {
         Self::ALL.into_iter().find(|fault| *fault as usize == code)
     }
 
+    pub fn faults(mask: usize) -> [Option<Self>; const { Self::ALL.len() }] {
+        let mut ret: [Option<Self>; const { Self::ALL.len() }] = [None; const { Self::ALL.len() }];
+
+        let mut i = 0;
+        for it in Self::ALL.iter() {
+            if mask & *it as usize > 0 {
+                ret[i] = Some(*it);
+                i += 1;
+            }
+        }
+
+        ret
+    }
 
     
 }

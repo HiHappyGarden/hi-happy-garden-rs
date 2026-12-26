@@ -80,6 +80,44 @@ fn test_outputs_not_readable() -> Result<()> {
     Ok(())
 }
 
+fn test_faults_empty_mask() -> Result<()> {
+    test_assert!(ZoneFault::faults(0).iter().all(Option::is_none));
+    // Bits of no fault are ignored, alone or next to a known one
+    test_assert!(ZoneFault::faults(0x8000_000F).iter().all(Option::is_none));
+    let faults = ZoneFault::faults(0x8000_000F | ZoneFault::Short as usize);
+    test_assert!(faults.into_iter().flatten().eq([ZoneFault::Short]));
+    Ok(())
+}
+
+fn test_faults_single() -> Result<()> {
+    // Each fault alone sits in the first slot, whatever its place in the mask
+    for fault in ZoneFault::faults(usize::MAX).into_iter().flatten() {
+        let faults = ZoneFault::faults(fault as usize);
+        test_assert_eq!(faults[0], Some(fault));
+        test_assert!(faults[1..].iter().all(Option::is_none), "{fault:?}");
+    }
+    Ok(())
+}
+
+fn test_faults_multiple() -> Result<()> {
+    // Packed from the first slot in declaration order, the rest is None
+    let raised = [ZoneFault::GPIOFail, ZoneFault::Short, ZoneFault::MasterWelded];
+    let mask = raised.iter().fold(0, |mask, fault| mask | *fault as usize);
+    for (i, found) in ZoneFault::faults(mask).into_iter().enumerate() {
+        test_assert_eq!(found, raised.get(i).copied(), "slot {i}");
+    }
+    Ok(())
+}
+
+fn test_faults_all() -> Result<()> {
+    // Every slot is used, and the faults give back the whole mask
+    let faults = ZoneFault::faults(usize::MAX);
+    test_assert!(faults.iter().all(Option::is_some));
+    let mask = faults.iter().flatten().fold(0, |mask, fault| mask | *fault as usize);
+    test_assert_eq!(mask, 0x01_FF_F0);
+    Ok(())
+}
+
 /// The fault cases of documents/hardware_shield.md §7, on the emulated shield.
 ///
 /// Each case starts from a repaired shield with every relay open, injects
@@ -347,6 +385,10 @@ use scenarios::{test_critical_latch, test_fault_scenarios, test_zone_reset};
 
 pub(crate) fn run_all_tests(stats: &mut TestStats) {
     run_tests!(TAG, stats;
+        test_faults_empty_mask,
+        test_faults_single,
+        test_faults_multiple,
+        test_faults_all,
         test_reject_non_relay,
         test_outputs_not_readable,
         test_pulse_each_relay,
