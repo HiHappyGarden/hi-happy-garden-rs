@@ -36,7 +36,7 @@ use at_parser_rs::context::AtContext;
 use at_parser_rs::parser::AtParser;
 use osal_rs::os::{Mutex, MutexFn, System};
 use osal_rs::os::types::EventBits;
-use osal_rs::utils::{Error, Result};
+use osal_rs::utils::{Error, OnceBox, Result};
 
 use super::Parser;
 use crate::apps::config::{Config, ConfigAt, DaylightSavingTime, NtpConfig, WifiConfig};
@@ -56,6 +56,9 @@ const TAG: &str = "ParserTests";
 
 const REPLY_TIMEOUT_MS: u32 = 1_000;
 
+/// The parser under test, set once its task is started by [`setup`]
+static PARSER: OnceBox<Parser> = OnceBox::new();
+
 static mut OUTPUT: Option<Mutex<Vec<u8>>> = None;
 
 /// Stands in for the UART TX: collects everything the parser transmits.
@@ -74,10 +77,14 @@ impl SetTransmit for MockChannel {
 
 static MOCK_CHANNEL: MockChannel = MockChannel;
 
+fn parser() -> Result<&'static Parser> {
+    PARSER.get().ok_or(Error::Unhandled("Parser not initialized"))
+}
+
 /// Feeds `line` + CRLF byte by byte, pausing every few bytes so the parser
 /// task drains its 256 byte queue as it would at UART speed.
 fn post(line: &str) -> Result<()> {
-    let parser = Parser::shared();
+    let parser = parser()?;
     for (idx, byte) in line.bytes().chain(*b"\r\n").enumerate() {
         parser.on_receive(Source::Uart, &[byte])?;
         if idx % 32 == 31 {
@@ -113,7 +120,12 @@ fn setup() -> Result<()> {
         OUTPUT = Some(Mutex::new(Vec::new()));
     }
     Parser::set_uart_transmit(&MOCK_CHANNEL);
-    Parser::shared().init()
+    PARSER.get_or_try_init(|| {
+        let mut parser = Parser::new();
+        parser.init()?;
+        Ok::<_, Error>(parser)
+    })?;
+    Ok(())
 }
 
 /// The same command table the parser task builds.
@@ -257,7 +269,7 @@ fn test_uart_long_line() -> Result<()> {
 fn test_uart_two_lines_in_one_buffer() -> Result<()> {
     // Bug #9: one on_receive carries one command. A second line in the same data has no
     // source: it must be discarded (it used to make the parser task panic)
-    Parser::shared().on_receive(Source::Uart, b"AT+SYS=?\r\nAT+SYS=?\r\n")?;
+    parser()?.on_receive(Source::Uart, b"AT+SYS=?\r\nAT+SYS=?\r\n")?;
     System::delay_with_to_tick(Duration::from_millis(200));
 
     let output = unsafe { &*&raw const OUTPUT }.as_ref().ok_or(Error::NullPtr)?;

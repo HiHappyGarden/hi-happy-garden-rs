@@ -57,8 +57,10 @@ fn pulse(relays: &dyn RelaysFn, relay: GpioPeripheral) -> Result<()> {
 fn test_pulse_each_relay() -> Result<()> {
     let relays = Relays::shared();
     let ret = RELAYS.iter().try_for_each(|relay| pulse(&relays, *relay));
-    relays.turn_off_all_relays();
-    ret
+    let off = relays.turn_off_all_relays();
+    ret?;
+    test_assert_eq!(off, Ok(()));
+    Ok(())
 }
 
 fn test_reject_non_relay() -> Result<()> {
