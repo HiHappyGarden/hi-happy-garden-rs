@@ -155,7 +155,7 @@ impl From<ZoneFault> for Error<'_> {
     fn from(fault: ZoneFault) -> Self {
 
         let mut ret = Bytes::<36>::new();
-        ret.format(format_args!("{} code:{} - level:{}", fault.to_string(), fault as u8, fault.level() ));
+        ret.format(format_args!("{} code:{} - level:{}", fault.to_string(), fault as usize, fault.level() ));
        
         Error::UnhandledOwned(ret.to_string())
     }

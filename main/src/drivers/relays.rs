@@ -373,7 +373,7 @@ impl Relays {
         // Step 0: offset calibration, nothing may draw current at rest
         let Some((offset, rest)) = self.measure_current(None) else {
             log_error!(APP_TAG, "Valve current not readable, not starting");
-            return Err(ZoneFault::NotZoneRelay) //todo: back right ZoneFault
+            return Err(ZoneFault::UnhandledError)
         };
         if rest > MIN_CURRENT_COUNTS {
             log_error!(APP_TAG, "Current at rest ({} counts): relay welded", rest);
@@ -468,7 +468,7 @@ impl Relays {
             log_error!(APP_TAG, "Zone {:?} shorted ({} counts)", relay_index, zone);
             self.set_fault(relay_index, Some(ZoneFault::Short));
             //return self.abort(relay_index);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return Err(ZoneFault::Short)
         }
         if zone < MIN_CURRENT_COUNTS {
             log_warning!(APP_TAG, "Zone {:?} open circuit ({} counts): watering goes on", relay_index, zone);
@@ -559,7 +559,7 @@ impl Relays {
             log_error!(APP_TAG, "Relay {:?} welded: output still live, opening master", relay_index);
             self.set_fault(relay_index, Some(ZoneFault::ZoneWelded));
             self.write(GpioPeripheral::RelayMaster, false);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return Err(ZoneFault::ZoneWelded)
         }
 
         // Step 2b: one zone at a time, so this was the last one and K5 has
