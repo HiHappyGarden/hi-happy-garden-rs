@@ -305,7 +305,7 @@ vanno tarati sulle valvole reali.
 | **Circuito aperto** | zona accesa e corrente < circa 50 mA dopo lo spunto | avviso; l'irrigazione continua | `WARNING` (1) — `OpenCircuit` |
 | **Relè non chiude** | comando ON, feedback inattivo dopo l'antirimbalzo (circa 100 ms) | zona in guasto, si salta alla successiva | `ZONE` (2) — `NoClose` |
 | **Relè incollato** | comando OFF, feedback ancora attivo, oppure corrente > soglia a riposo con nessuna zona accesa | **apre K5**, errore critico, irrigazione sospesa | `SYSTEM` (3) — `ZoneWelded` / `RestCurrent` |
-| **24 V assente** | `SupplySense` sotto soglia | partenze sospese; nessuna zona in guasto | nessuno: `set_relay_state` ritorna `NoSupply` (0x03), che non viene salvato |
+| **24 V assente** | `SupplySense` sotto soglia | partenze sospese; nessuna zona in guasto | `SYSTEM` (3) — `NoSupply`: ritornato da `set_relay_state`, non salvato, nessun reset |
 
 Regole:
 
@@ -319,21 +319,23 @@ Regole:
 
 #### Livelli di criticità nel firmware
 
-I guasti sono un solo enum, `ZoneFault` (`main/src/traits/relays.rs`). La cifra esadecimale alta
-del valore è il livello di criticità (`ZoneFault::level()`):
+I guasti sono un solo enum, `ZoneFault` (`main/src/traits/relays.rs`). Ogni valore è
+un solo bit, lo stesso di `ErrorFlag`; il livello di criticità non si ricava dal valore, lo
+assegna la tabella di `ZoneFault::level()`:
 
 | Livello | Guasti (valore) | Reazione |
 |---|---|---|
-| `WARNING` (1) | `OpenCircuit` (0x10) | avviso sulla zona, l'irrigazione continua; si aggiorna a ogni accensione |
-| `ZONE` (2) | `Short` (0x20), `NoClose` (0x21) | la zona è rifiutata fino al reset; le altre zone partono |
-| `SYSTEM` (3) | `RestCurrent` (0x30), `ZoneWelded` (0x31), `MasterShort` (0x32), `Overcurrent` (0x33), `MasterWelded` (0x34) | ogni zona è rifiutata fino al reset, prima ancora di toccare K5 |
+| `WARNING` (1) | `OpenCircuit` (0x200) | avviso sulla zona, l'irrigazione continua; si aggiorna a ogni accensione |
+| `ZONE` (2) | `Short` (0x400), `NoClose` (0x800) | la zona è rifiutata fino al reset; le altre zone partono |
+| `SYSTEM` (3) | `RestCurrent` (0x1000), `ZoneWelded` (0x2000), `MasterShort` (0x4000), `Overcurrent` (0x8000), `MasterWelded` (0x10000) | ogni zona è rifiutata fino al reset, prima ancora di toccare K5 |
 
 - `WARNING` e `ZONE` sono salvati per zona, `SYSTEM` in un unico latch globale che conserva il
   primo guasto. `Relays::fault(zone)` restituisce il guasto di sistema, se presente, altrimenti
   quello della zona.
 - `ZoneWelded` non indica la zona incollata: la zona compare solo nel log.
-- I valori di livello 0 (`UnhandledError`, `NotZoneRelay`, `GPIOFail`, `NoSupply`,
-  `NotAllZonesAreOff`) non sono guasti: `set_relay_state` li ritorna, ma non vengono salvati.
+- `set_relay_state` ritorna anche valori che non vengono salvati e non chiedono un reset. Hanno
+  comunque un livello: `WARNING` per `UnhandledError` (0x10) e `NotAllZonesAreOff` (0x100),
+  `ZONE` per `NotZoneRelay` (0x20) e `GPIOFail` (0x40), `SYSTEM` per `NoSupply` (0x80).
 - `MasterShort` (corto di MV con solo K5) e `Overcurrent` (`OcFault` senza zone chiuse) non sono
   nella tabella del §7: sono scelte del firmware, da confermare.
 - Reset manuale: `Relays::reset_zone(zone)` azzera il guasto della zona, ma un guasto `SYSTEM`

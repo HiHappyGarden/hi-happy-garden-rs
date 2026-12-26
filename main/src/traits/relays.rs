@@ -18,25 +18,38 @@
  *
  ***************************************************************************/
 
-use osal_rs::utils::Result;
+use core::fmt::{Display, Formatter};
+
+use alloc::string::ToString;
+use osal_rs::utils::{Bytes, Error, Result};
 
 use crate::drivers::platform::GpioPeripheral;
 
-/// Relay shield fault (documents/hardware_shield.md §7). The high nibble of
-/// its value is its criticality level, see [`ZoneFault::level`]; 0 is
+/// Relay shield fault (documents/hardware_shield.md §7). Each value is one
+/// bit, its criticality level is given by [`ZoneFault::level`]; 0 is
 /// kept for no fault in the fault storage of `drivers::relays::Relays`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum ZoneFault {
+    // Refusals and driver errors: returned to the caller, never stored
 
+    /// [`WARNING`](Self::WARNING): a step of the sequence failed with no
+    /// more specific fault to tell it (K5 or zone write, current reading)
     UnhandledError = 0x10,
+    /// [`ZONE`](Self::ZONE): the peripheral is not one of `Relay0..3`. K5
+    /// is refused too, only `drivers::relays::Relays` drives it
     NotZoneRelay = 0x20,
+    /// [`ZONE`](Self::ZONE): the GPIO write of a relay failed, its state
+    /// is not the commanded one
     GPIOFail = 0x40,
-    /// `SupplySense` under threshold: start suspended. Returned, never
-    /// stored: the 24 V coming back is not a fault to reset (§7)
+    /// [`SYSTEM`](Self::SYSTEM): `SupplySense` under threshold, start
+    /// suspended. The 24 V coming back is not a fault to reset (§7)
     NoSupply = 0x80,
+    /// [`WARNING`](Self::WARNING): switch-on refused, another relay is
+    /// still closed: one zone at a time. Switching off is always allowed
     NotAllZonesAreOff = 0x01_00,
-    
+
+    // Faults detected by the feedback logic (§7)
 
     /// [`WARNING`](Self::WARNING): current under the open circuit
     /// threshold at the last switch-on
@@ -72,9 +85,12 @@ impl ZoneFault {
     /// Every zone is refused until a reset
     pub const SYSTEM: u8 = 3;
 
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 13] = [
         Self::UnhandledError,
+        Self::NotZoneRelay,
         Self::GPIOFail,
+        Self::NoSupply,
+        Self::NotAllZonesAreOff,
         Self::OpenCircuit,
         Self::Short,
         Self::NoClose,
@@ -85,25 +101,76 @@ impl ZoneFault {
         Self::MasterWelded,
     ];
 
-    /// Criticality level: [`WARNING`](Self::WARNING),
-    /// [`ZONE`](Self::ZONE) or [`SYSTEM`](Self::SYSTEM).
     pub const fn level(self) -> u8 {
-        self as u8 >> 4
+        match self {
+            Self::UnhandledError
+            | Self::NotAllZonesAreOff
+            | Self::OpenCircuit => Self::WARNING,
+
+            Self::NotZoneRelay
+            | Self::GPIOFail
+            | Self::Short
+            | Self::NoClose => Self::ZONE,
+
+            Self::NoSupply
+            | Self::RestCurrent
+            | Self::ZoneWelded
+            | Self::MasterShort
+            | Self::Overcurrent
+            | Self::MasterWelded => Self::SYSTEM,
+        }
     }
 
-    pub fn decode(code: u8) -> Option<Self> {
-        Self::ALL.into_iter().find(|fault| *fault as u8 == code)
+    pub fn decode(code: usize) -> Option<Self> {
+        Self::ALL.into_iter().find(|fault| *fault as usize == code)
+    }
+
+
+    
+}
+
+impl Display for ZoneFault {
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        use ZoneFault::*;
+        let s = match self {
+            UnhandledError => "UnhandledError",
+            NotZoneRelay => "NotZoneRelay",
+            GPIOFail => "GPIOFail",
+            NoSupply => "NoSupply",
+            NotAllZonesAreOff => "NotAllZonesAreOff",
+            OpenCircuit => "OpenCircuit",
+            Short => "Short",
+            NoClose => "NoClose",
+            RestCurrent => "RestCurrent",
+            ZoneWelded => "ZoneWelded",
+            MasterShort => "MasterShort",
+            Overcurrent => "Overcurrent",
+            MasterWelded => "MasterWelded",
+        };
+        write!(f, "{}", s)
     }
 }
+
+impl From<ZoneFault> for Error<'_> {
+    fn from(fault: ZoneFault) -> Self {
+
+        let mut ret = Bytes::<36>::new();
+        ret.format(format_args!("{} code:{} - level:{}", fault.to_string(), fault as u8, fault.level() ));
+       
+        Error::UnhandledOwned(ret.to_string())
+    }
+}
+
 
 
 pub trait Relays {
   fn set_relay_state(&self, relay_index: GpioPeripheral, state: bool) -> Result<(), ZoneFault>;
 
-  fn turn_off_all_relays(&self) {
-      let _ = self.set_relay_state(GpioPeripheral::Relay0, false);
-      let _ = self.set_relay_state(GpioPeripheral::Relay1, false);
-      let _ = self.set_relay_state(GpioPeripheral::Relay2, false);
-      let _ = self.set_relay_state(GpioPeripheral::Relay3, false);
+  fn turn_off_all_relays(&self) -> Result<(), ZoneFault> {
+      self.set_relay_state(GpioPeripheral::Relay0, false)?;
+      self.set_relay_state(GpioPeripheral::Relay1, false)?;
+      self.set_relay_state(GpioPeripheral::Relay2, false)?;
+      self.set_relay_state(GpioPeripheral::Relay3, false)?;
+      Ok(())
   }
 }

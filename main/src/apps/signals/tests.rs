@@ -103,7 +103,11 @@ fn test_error_flags_match_zone_faults() -> Result<()> {
     for (flag, fault) in pairs {
         test_assert_eq!(EventBits::from(flag), fault as EventBits);
         test_assert_eq!(ErrorFlag::from(fault as EventBits), flag);
+        test_assert_eq!(ZoneFault::decode(fault as usize), Some(fault));
     }
+    // 0 is no fault, and a value is never truncated to a shorter one
+    test_assert_eq!(ZoneFault::decode(0), None);
+    test_assert_eq!(ZoneFault::decode(0x8000_0000), None);
     Ok(())
 }
 

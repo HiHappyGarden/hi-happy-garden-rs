@@ -34,7 +34,6 @@ use crate::drivers::platform::{GPIO_CONFIG_SIZE, GpioPeripheral};
 use crate::traits::relays::{ZoneFault, Relays as RaleayFn};
 use crate::traits::signal::Signal;
 use crate::traits::state::Initializable;
-use crate::traits::wifi::WifiStatus::Error;
 
 const APP_TAG: &str = "Relays";
 
@@ -44,7 +43,7 @@ use crate::define_signal;
 define_signal!(ZoneFaultSignal, ZONE_FAULT_SIGNAL);
 
 impl ZoneFaultSignal {
-    
+
     pub(crate) fn set(bits: EventBits, callback:  fn(bits: EventBits)) -> EventBits {
         let ret = <ZoneFaultSignal as Signal>::set(bits);
         callback(bits);
@@ -135,7 +134,7 @@ impl Initializable for Relays {
 
 
         // Turn off all relays at startup
-        self.turn_off_all_relays();
+        self.turn_off_all_relays()?;
 
         Ok(())
 
@@ -187,11 +186,11 @@ impl Relays {
     /// The fault that concerns a zone: the [`SYSTEM`](ZoneFault::SYSTEM)
     /// one latched if any, else the zone's own. `None` for no fault.
     pub fn fault(&self, zone: GpioPeripheral) -> Option<ZoneFault> {
+        todo!("Implement fault retrieval logic for zone {:?}", zone);
         //TODO: not impl
         // ZoneFault::decode(CRITICAL.load(Ordering::Acquire)).or_else(|| {
         //     Self::zone_index(zone).and_then(|index| ZoneFault::decode(ZONE_FAULTS[index].load(Ordering::Acquire)))
         // })
-        None
     }
 
     /// Manual reset of one zone (panel, AT command, Home Assistant): its
@@ -225,6 +224,7 @@ impl Relays {
     /// the first is kept, whatever `zone`. A short or a system fault also
     /// consumes the overcurrent trip that revealed it.
     fn set_fault(&self, zone: GpioPeripheral, fault: Option<ZoneFault>) {
+        todo!("Implement fault retrieval logic for zone {:?} with fault {:?}", zone, fault);
         //TODO: not impl
         // let code = fault.map_or(0, |f| f as u8);
         // match fault {
@@ -250,6 +250,7 @@ impl Relays {
         if !OC_TRIPPED.load(Ordering::Acquire) {
             return;
         }
+        todo!("Implement settle_trip logic to handle overcurrent trip");
         //TODO: not impl
         // let closed = CLOSED.load(Ordering::Acquire);
         // let mut blamed = false;
@@ -269,7 +270,7 @@ impl Relays {
     /// Position of a zone relay in [`ZONES`].
     fn zone_index(zone: GpioPeripheral) -> Option<usize> {
         // ZONES.iter().position(|z| *z == zone)
-        Some(1)
+        todo!("Implement zone_index logic to find the index of a zone relay");
     }
 
     /// Reads `FaultBackEnabled` into [`FEEDBACK_ENABLED`] and returns it.
@@ -290,7 +291,7 @@ impl Relays {
     fn check_all_zones_are_off(&self) -> bool {
         //TODO: not impl
         //CLOSED.load(Ordering::Acquire) == 0
-        true
+        todo!("Implement check_all_zones_are_off logic to verify that all zones are off");
     }
 
     //TODO: not impl
@@ -503,7 +504,7 @@ impl Relays {
         //             .is_some_and(|fb| self.0.read(&fb).unwrap_or(0) == 0)
         //     })
         //     .map(|it| it.gpio)
-        Some(GpioPeripheral::Relay0)
+        todo!("Implement live_zone logic to find the first live zone, except {:?}", except);
     }
 
     /// Samples the valve current once per tick over [`CURRENT_WINDOW`].
