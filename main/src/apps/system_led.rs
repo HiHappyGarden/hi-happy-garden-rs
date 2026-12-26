@@ -63,6 +63,13 @@ const TICK_INTERVAL_MS: u16 = 100;
 static TIMER: AtomicU16 = AtomicU16::new(0);
 static BLINK: AtomicBool = AtomicBool::new(false);
 
+/// Status bits of a relay in error, master included: the LED blinks red.
+const ERROR_ZONE_MASK: EventBits = ErrorZoneMaster as EventBits
+                | ErrorZoneRelay0 as EventBits
+                | ErrorZoneRelay1 as EventBits
+                | ErrorZoneRelay2 as EventBits
+                | ErrorZoneRelay3 as EventBits;
+
 const COLOR_RED: Color = Color::new(255, 0, 0);
 const COLOR_ORANGE: Color = Color::new(255, 165, 0);
 const COLOR_GREEN: Color = Color::new(0, 255, 0);
@@ -93,7 +100,7 @@ const COLOR_OFF: Color = Color::new(0, 0, 0);
                 let system_ready = Ready.check_signal(status);
                 let wifi_ready = config_shared!().get_wifi_config().is_enabled() 
                                         && (WifiReady.check_signal(status) || NtpError.check_signal(status));
-                let error = Error.check_signal(status);
+                let error = Error.check_signal(status) || status & ERROR_ZONE_MASK != 0;
 
 
                 let disbursement_permitted = match (system_ready, wifi_ready, disbursement_active, error) {

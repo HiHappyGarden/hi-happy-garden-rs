@@ -31,7 +31,7 @@ use alloc::collections::BTreeSet;
 use alloc::format;
 
 use osal_rs::os::ToTick;
-use osal_rs::os::{System, SystemFn};
+use osal_rs::os::{EventGroup, System, SystemFn};
 use osal_rs::os::types::EventBits;
 use osal_rs::utils::{Error, Result};
 
@@ -56,6 +56,8 @@ fn test_status_flags() -> Result<()> {
         mask |= bits;
         test_assert!(names.insert(format!("{}", flag.as_str().as_str())), "duplicated name {flag:?}");
     }
+    // The top 8 bits of an event group are reserved to the kernel
+    test_assert!(mask & !EventGroup::MAX_MASK == 0, "0x{mask:x} exceeds the event group");
     test_assert_eq!(StatusFlag::from(0x8000_0000), StatusFlag::None);
     test_assert_eq!(StatusFlag::from(&Source::Uart), StatusFlag::UartCmd);
     test_assert_eq!(StatusFlag::from(&Source::Mqtt), StatusFlag::MqttCmd);
