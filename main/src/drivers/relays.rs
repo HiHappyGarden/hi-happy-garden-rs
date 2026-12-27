@@ -27,7 +27,7 @@ use core::time::Duration;
 use osal_rs::os::types::{StackType};
 use osal_rs::{log_error, log_info, log_warning};
 use osal_rs::os::{System, Thread, ThreadFn as _};
-use osal_rs::utils::{OsalRsBool, Result};
+use osal_rs::utils::{Error, OsalRsBool, Result};
 
 use crate::drivers::gpio::{Gpio, InterruptType};
 use crate::drivers::platform::{GPIO_CONFIG_SIZE, GpioPeripheral, ThreadPriority};
@@ -53,6 +53,31 @@ const MIN_SUPPLY_COUNTS: u32 = 1_880;
 const THREAD_NAME: &str = "app_relay_thr";
 const STACK_SIZE: StackType = 1_024;
 const TICK_INTERVAL_MS: u16 = 100;
+
+
+#[repr(u8)]
+pub(super) enum RelayIndex {
+    RelayMaster = 0x10,
+    Relay0 = 0x01,
+    Relay1 = 0x02,
+    Relay2 = 0x04,
+    Relay3 = 0x08
+}
+
+impl TryInto<RelayIndex> for  GpioPeripheral {
+    type Error = Error<'static>;
+
+    fn try_into(self) -> Result<RelayIndex, Self::Error> {
+        match self {
+            GpioPeripheral::RelayMaster => Ok(RelayIndex::RelayMaster),
+            GpioPeripheral::Relay0 => Ok(RelayIndex::Relay0),
+            GpioPeripheral::Relay1 => Ok(RelayIndex::Relay1),
+            GpioPeripheral::Relay2 => Ok(RelayIndex::Relay2),
+            GpioPeripheral::Relay3 => Ok(RelayIndex::Relay3),
+            _ => Err(Error::Unhandled("Invalid GpioPeripheral for RelayIndex conversion"))
+        }
+    }
+}
 
 pub(crate) struct Relays(
     Gpio<{GPIO_CONFIG_SIZE}>,

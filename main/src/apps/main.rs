@@ -26,7 +26,7 @@ use core::time::Duration;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use osal_rs::{log_debug, log_info};
-use osal_rs::os::types::{EventBits, StackType};
+use osal_rs::os::types::StackType;
 use osal_rs::os::{Mutex, MutexFn as _, System, Thread, ThreadFn, ThreadParam};
 use osal_rs::utils::{Error, Result};
 
@@ -41,8 +41,7 @@ use crate::apps::system_led::SystemLed;
 use crate::apps::wifi::Wifi;
 use crate::apps::config::config_shared;
 use crate::drivers::date_time::DateTime;
-use crate::drivers::platform::{GpioPeripheral, Hardware, LCDDisplay, ThreadPriority};
-use crate::drivers::signals::zone::ZoneSignal;
+use crate::drivers::platform::{Hardware, LCDDisplay, ThreadPriority};
 use crate::traits::hardware::HardwareFn;
 use crate::traits::rx_tx::SetOnReceive;
 use crate::traits::signal::Signal;
@@ -128,20 +127,6 @@ impl Initializable for AppMain{
         ErrorSignal::init()?;
         DisplaySignal::init()?;
 
-        ZoneSignal::set_callback(
-            |zone: Option<GpioPeripheral>, bits: EventBits| {
-                
-            }, 
-            |zone: Option<GpioPeripheral>, bits: EventBits| {
-
-            },|zone: Option<GpioPeripheral>, bits: EventBits| {
-
-            },
-            |zone: Option<GpioPeripheral>, bits: EventBits| {
-
-            }
-        );
-
         Config::shared().get_or_try_init(|| Ok::<_, Error>(Mutex::new(Config::default())))?;
 
 
@@ -152,6 +137,39 @@ impl Initializable for AppMain{
         self.wifi.init()?;
         self.display.set_enabled_wifi(config_shared!(Error::NullPtr).get_wifi_config().is_enabled());
         self.display.init()?;
+
+        // fn zone_flag(zone: Option<GpioPeripheral>) -> EventBits {
+        //     match zone {
+        //         Some(GpioPeripheral::Relay0) => StatusFlag::ErrorZoneRelay0,
+        //         Some(GpioPeripheral::Relay1) => StatusFlag::ErrorZoneRelay1,
+        //         Some(GpioPeripheral::Relay2) => StatusFlag::ErrorZoneRelay2,
+        //         Some(GpioPeripheral::Relay3) => StatusFlag::ErrorZoneRelay3,
+        //         _ => StatusFlag::ErrorZoneMaster,
+        //     }.into()
+        // }
+
+        // self.relay_signal = RelaySignal::set_callbacks(
+        //     |zone: Option<GpioPeripheral>, bits: EventBits| {
+        //         log_debug!(APP_TAG, "RelaySignal set callback: zone={:?}, bits={:?}", zone, bits);
+        //         ErrorSignal::set(bits);
+        //         StatusSignal::set(zone_flag(zone));
+        //     }, 
+        //     |zone: Option<GpioPeripheral>, bits: EventBits| {
+        //         // Interrupt context: no log
+        //         let _ = ErrorSignal::set_from_isr(bits);
+        //         let _ = StatusSignal::set_from_isr(zone_flag(zone));
+        //     },
+        //     |zone: Option<GpioPeripheral>, bits: EventBits| {
+        //         log_debug!(APP_TAG, "RelaySignal clear callback: zone={:?}, bits={:?}", zone, bits);
+        //         ErrorSignal::clear(bits);
+        //         StatusSignal::clear(zone_flag(zone));
+        //     },
+        //     |zone: Option<GpioPeripheral>, bits: EventBits| {
+        //         // Interrupt context: no log
+        //         let _ = ErrorSignal::clear_from_isr(bits);
+        //         let _ = StatusSignal::clear_from_isr(zone_flag(zone));
+        //     }
+        // )?;
 
  
         //main FSM thread
@@ -174,7 +192,7 @@ impl AppMain {
             wifi: Wifi::shared(),
             parser: Parser::new(),
             system_led: SystemLed::new(),
-            sprinkler: Sprinkler::new()
+            sprinkler: Sprinkler::new(),
         }
     }
 
