@@ -184,12 +184,18 @@ struct Shield {
     master: LoadState,
     zones: [LoadState; ZONES],
     bus: Bus,
+    /// K5 coil as last commanded
+    master_on: bool,
+    /// Times the K5 coil was energized since power up
+    master_closings: u32,
 }
 
 static SHIELD: Mutex<Shield> = Mutex::new(Shield {
     master: LoadState::DEFAULT,
     zones: [LoadState::DEFAULT; ZONES],
     bus: Bus::Off,
+    master_on: false,
+    master_closings: 0,
 });
 
 impl Shield {
@@ -219,6 +225,11 @@ pub(super) struct Wiring {
 pub(super) fn update(outputs: &Outputs, supply_raw: u16) -> Wiring {
     let now = Instant::now();
     let mut shield = lock(&SHIELD);
+
+    if outputs.master && !shield.master_on {
+        shield.master_closings += 1;
+    }
+    shield.master_on = outputs.master;
 
     let master_closed = shield.master.closed(outputs.master);
     let zone_closed: [bool; ZONES] = core::array::from_fn(|zone| shield.zones[zone].closed(outputs.zones[zone]));
@@ -283,6 +294,12 @@ pub(super) fn set_load(load: Load, load_ma: u32) {
 
 pub(super) fn fault(load: Load) -> Fault {
     lock(&SHIELD).load(load).fault
+}
+
+/// Times the firmware closed K5 since power up, however briefly.
+#[cfg(feature = "tests")]
+pub(super) fn master_closings() -> u32 {
+    lock(&SHIELD).master_closings
 }
 
 pub(super) fn bus() -> Bus {

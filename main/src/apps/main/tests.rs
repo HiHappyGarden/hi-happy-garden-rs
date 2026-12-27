@@ -27,8 +27,12 @@ use osal_rs::os::types::EventBits;
 use osal_rs::utils::{Bytes, Result};
 
 use super::{AppMain, MainState};
+use crate::apps::signals::error::ErrorSignal;
 use crate::apps::signals::status::{StatusFlag, StatusSignal};
+use crate::drivers::platform::GpioPeripheral::{self, Relay0, Relay1, Relay2, Relay3, RelayMaster};
+use crate::drivers::signals::relay::tests as relay_signal;
 use crate::tests::{TestStats, run_tests, test_assert, test_assert_eq};
+use crate::traits::relays::ZoneFault;
 use crate::traits::signal::Signal;
 use crate::apps::config::config_shared;
 
@@ -86,10 +90,74 @@ fn test_main_state_to_status_flag() -> Result<()> {
     Ok(())
 }
 
+/// Where a fault can be detected, with the bit of a [`ZoneFault::ZONE`] one
+const FAULT_SOURCES: [(Option<GpioPeripheral>, StatusFlag); 6] = [
+    (Some(Relay0), StatusFlag::ErrorZoneRelay0),
+    (Some(Relay1), StatusFlag::ErrorZoneRelay1),
+    (Some(Relay2), StatusFlag::ErrorZoneRelay2),
+    (Some(Relay3), StatusFlag::ErrorZoneRelay3),
+    (Some(RelayMaster), StatusFlag::ErrorZoneMaster),
+    // No relay to blame: it concerns the whole system
+    (None, StatusFlag::ErrorZoneSystem),
+];
+
+fn test_fault_flag() -> Result<()> {
+    for fault in ZoneFault::faults(usize::MAX).into_iter().flatten() {
+        for (relay, zone_flag) in FAULT_SOURCES {
+            let expected = match fault.level() {
+                ZoneFault::WARNING => StatusFlag::None,
+                ZoneFault::ZONE => zone_flag,
+                _ => StatusFlag::ErrorZoneSystem,
+            };
+            test_assert_eq!(AppMain::fault_flag(relay, fault), expected, "{fault:?} on {relay:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Sets and clears relay faults with `signal`, and checks what the callbacks
+/// of `AppMain` publish.
+fn check_relay_callbacks(signal: fn(Option<GpioPeripheral>, Option<ZoneFault>, bool) -> Result<()>) -> Result<()> {
+    AppMain::set_relay_callbacks();
+    let before = (ErrorSignal::get(), StatusSignal::get());
+
+    for (fault, flag) in [
+        (ZoneFault::OpenCircuit, StatusFlag::None),
+        (ZoneFault::Short, StatusFlag::ErrorZoneRelay1),
+        (ZoneFault::ZoneWelded, StatusFlag::ErrorZoneSystem),
+    ] {
+        signal(Some(Relay1), Some(fault), true)?;
+        let set = (ErrorSignal::get(), StatusSignal::get());
+        // The relay opens: its fault stays
+        signal(Some(Relay1), None, false)?;
+        let opened = (ErrorSignal::get(), StatusSignal::get());
+        signal(Some(Relay1), Some(fault), false)?;
+        let cleared = (ErrorSignal::get(), StatusSignal::get());
+
+        test_assert_eq!(set, (before.0 | fault as EventBits, before.1 | EventBits::from(flag)), "{fault:?} set");
+        test_assert_eq!(opened, set, "{fault:?} relay opened");
+        test_assert_eq!(cleared, before, "{fault:?} cleared");
+    }
+    Ok(())
+}
+
+fn test_relay_callbacks() -> Result<()> {
+    check_relay_callbacks(relay_signal::signal_shared)
+}
+
+#[cfg(feature = "emulator")]
+fn test_relay_callbacks_from_isr() -> Result<()> {
+    check_relay_callbacks(relay_signal::signal_shared_from_isr)
+}
+
 pub(in crate::apps) fn run_all_tests(stats: &mut TestStats) {
     run_tests!(TAG, stats;
         test_check_config_with_serial,
         test_check_config_without_serial,
         test_main_state_to_status_flag,
+        test_fault_flag,
+        test_relay_callbacks,
     );
+    #[cfg(feature = "emulator")]
+    run_tests!(TAG, stats; test_relay_callbacks_from_isr);
 }

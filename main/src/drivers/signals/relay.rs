@@ -19,6 +19,9 @@
  ***************************************************************************/
 
 
+#[cfg(feature = "tests")]
+pub(crate) mod tests;
+
 use osal_rs::os::{EventGroup, EventGroupFn as _};
 use osal_rs::os::types::{EventBits, TickType};
 use osal_rs::utils::{Error, OnceBox, Result};

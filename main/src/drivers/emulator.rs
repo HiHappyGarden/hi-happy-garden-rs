@@ -160,7 +160,7 @@ pub(in crate::drivers) mod bench {
 
     use crate::drivers::platform::GpioPeripheral;
 
-    use super::{board, control, gpio};
+    use super::{board, control, gpio, shield};
 
     /// One control command, as `hhg-emulator-cli.sh` would send it.
     pub(in crate::drivers) fn control(line: &str) -> Result<String, String> {
@@ -178,6 +178,12 @@ pub(in crate::drivers) mod bench {
             _ => return None,
         };
         Some(gpio::output_level(pin) == Some(true))
+    }
+
+    /// Times K5 was closed since power up: tells a start that touched it
+    /// even if it is open again.
+    pub(in crate::drivers) fn master_closings() -> u32 {
+        shield::master_closings()
     }
 }
 

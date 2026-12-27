@@ -130,15 +130,12 @@ fn test_faults_all() -> Result<()> {
 mod scenarios {
     use alloc::format;
 
-    use core::sync::atomic::Ordering;
-
     use osal_rs::log_error;
     use osal_rs::utils::{Error, Result};
 
     use super::{Relays, RelaysFn, TAG};
     use crate::drivers::emulator::bench;
     use crate::drivers::platform::GpioPeripheral::{self, Relay0, Relay1, Relay2, Relay3, RelayMaster};
-    use crate::drivers::relays::OC_TRIPPED;
     use crate::traits::relays::ZoneFault;
     use crate::tests::{test_assert, test_assert_eq};
 
@@ -216,8 +213,9 @@ mod scenarios {
         // Zone relay and K5 welded: current at rest (step 0), critical. The
         // zone stays live whatever is commanded, so switching off fails too
         Case { name: "rest-current",   faults: &["fault 1 welded", "fault master welded"], zone: Relay0, on: SAFE,              off: SAFE,                    state: REST },
-        // K5 welded: MV draws at rest (step 0), critical
-        Case { name: "master-welded",  faults: &["fault master welded"],               zone: Relay0, on: SAFE,                  off: IDLE_OFF,                state: REST },
+        // K5 welded: MV draws at rest (step 0), critical. Still drawing with K5
+        // commanded open, so switching off reports it too (switching off, step 2b)
+        Case { name: "master-welded",  faults: &["fault master welded"],               zone: Relay0, on: SAFE,                  off: expect(REFUSED, OFF, OFF), state: REST },
         // K5 not closing: no zone gets voltage, it looks like a relay not
         // closing and the zone takes the blame (documents/todo.md, relays #9)
         Case { name: "master-noclose", faults: &["fault master noclose"],              zone: Relay1, on: expect(REFUSED, ANY, OFF), off: IDLE_OFF,            state: NOCLOSE },
@@ -325,9 +323,9 @@ mod scenarios {
 
     /// After a critical fault every start is refused without closing K5.
     ///
-    /// K5 closing is made visible with the master valve shorted: it would
-    /// trip `OcFault` at once. The same start after the reset shows the
-    /// probe works.
+    /// The emulated shield counts the K5 closings, however brief. The same
+    /// start after the reset, with the master valve shorted, shows the probe
+    /// works.
     pub(super) fn test_critical_latch() -> Result<()> {
         let relays = Relays::shared();
         repair();
@@ -342,19 +340,21 @@ mod scenarios {
         test_assert_eq!(relays.fault(Relay0), WELDED);
 
         inject(&["shield reset", "fault master short"])?;
+        let closings = bench::master_closings();
         for zone in [Relay0, Relay1, Relay2, Relay3] {
             test_assert_eq!(relays.set_relay_state(zone, true).is_ok(), REFUSED, "{zone:?}");
-            test_assert!(!OC_TRIPPED.load(Ordering::Acquire), "{zone:?}: K5 closed");
+            test_assert_eq!(bench::master_closings(), closings, "{zone:?}: K5 closed");
         }
         // Resetting one zone does not clear the critical fault
         test_assert!(relays.reset_zone(Relay1));
         test_assert_eq!(relays.set_relay_state(Relay1, true).is_ok(), REFUSED);
-        test_assert!(!OC_TRIPPED.load(Ordering::Acquire), "K5 closed after reset_zone");
+        test_assert_eq!(bench::master_closings(), closings, "K5 closed after reset_zone");
 
         relays.reset_faults();
         test_assert_eq!(relays.fault(Relay1), NONE);
         test_assert_eq!(relays.set_relay_state(Relay1, true).is_ok(), REFUSED);
-        test_assert_eq!(relays.fault(Relay1), MV_SHORT, "probe: K5 closed");
+        test_assert_eq!(relays.fault(Relay1), MV_SHORT);
+        test_assert_eq!(bench::master_closings(), closings + 1, "probe: K5 not closed");
         Ok(())
     }
 

@@ -45,6 +45,7 @@ pub mod platform {
 #[cfg(feature = "tests")]
 pub(crate) fn run_all_tests(stats: &mut crate::tests::TestStats) {
     signals::error::tests::run_all_tests(stats);
+    signals::relay::tests::run_all_tests(stats);
     date_time::tests::run_all_tests(stats);
     network::tests::run_all_tests(stats);
     encrypt::tests::run_all_tests(stats);

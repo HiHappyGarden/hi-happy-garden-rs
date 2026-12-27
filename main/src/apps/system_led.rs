@@ -63,12 +63,13 @@ const TICK_INTERVAL_MS: u16 = 100;
 static TIMER: AtomicU16 = AtomicU16::new(0);
 static BLINK: AtomicBool = AtomicBool::new(false);
 
-/// Status bits of a relay in error, master included: the LED blinks red.
+/// Status bits of a relay fault, master and system ones included: the LED blinks red.
 const ERROR_ZONE_MASK: EventBits = ErrorZoneMaster as EventBits
                 | ErrorZoneRelay0 as EventBits
                 | ErrorZoneRelay1 as EventBits
                 | ErrorZoneRelay2 as EventBits
-                | ErrorZoneRelay3 as EventBits;
+                | ErrorZoneRelay3 as EventBits
+                | ErrorZoneSystem as EventBits;
 
 const COLOR_RED: Color = Color::new(255, 0, 0);
 const COLOR_ORANGE: Color = Color::new(255, 165, 0);

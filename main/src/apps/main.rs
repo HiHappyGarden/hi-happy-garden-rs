@@ -175,7 +175,7 @@ impl AppMain {
             (ZoneFault::ZONE, Some(GpioPeripheral::Relay2)) => StatusFlag::ErrorZoneRelay2,
             (ZoneFault::ZONE, Some(GpioPeripheral::Relay3)) => StatusFlag::ErrorZoneRelay3,
             (ZoneFault::ZONE, Some(GpioPeripheral::RelayMaster)) => StatusFlag::ErrorZoneMaster,
-            _ => StatusFlag::Error,
+            _ => StatusFlag::ErrorZoneSystem,
         }
     }
 

@@ -47,7 +47,10 @@ pub(in crate::apps) enum StatusFlag {
     ErrorZoneRelay2 = 0x40_00,
     ErrorZoneRelay3 = 0x80_00,
     DisbursementForcedStop = 0x01_00_00,
-    // free: 0x02_00_00, 0x04_00_00, 0x08_00_00
+    /// Relay fault of level `ZoneFault::SYSTEM`: every zone is refused.
+    /// Not `Error`, which is the state of the main FSM
+    ErrorZoneSystem = 0x02_00_00,
+    // free: 0x04_00_00, 0x08_00_00
     SystemCmd = 0x00_10_00_00,
     MqttCmd = 0x00_20_00_00,
     UartCmd = 0x00_40_00_00,
@@ -56,7 +59,7 @@ pub(in crate::apps) enum StatusFlag {
 
 impl StatusFlag {
 
-    pub(super) const ALL: [Self; 22] = [
+    pub(super) const ALL: [Self; 23] = [
         Self::None,
         Self::CheckConfig,
         Self::EnableWifi,
@@ -75,6 +78,7 @@ impl StatusFlag {
         Self::ErrorZoneRelay2,
         Self::ErrorZoneRelay3,
         Self::DisbursementForcedStop,
+        Self::ErrorZoneSystem,
         Self::SystemCmd,
         Self::MqttCmd,
         Self::UartCmd,
@@ -130,6 +134,7 @@ impl StatusFlag {
             ErrorZoneRelay2 => Bytes::from("ErrorZoneRelay2"),
             ErrorZoneRelay3 => Bytes::from("ErrorZoneRelay3"),
             DisbursementForcedStop => Bytes::from("DisbursementForcedStop"),
+            ErrorZoneSystem => Bytes::from("ErrorZoneSystem"),
             SystemCmd => Bytes::from("SystemCmd"),
             MqttCmd => Bytes::from("MqttCmd"),
             UartCmd => Bytes::from("UartCmd"),
