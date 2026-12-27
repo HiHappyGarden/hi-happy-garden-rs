@@ -24,90 +24,17 @@ pub(super) mod tests;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 
-use osal_rs::os::types::{EventBits, StackType};
+use osal_rs::os::types::{StackType};
 use osal_rs::{log_error, log_info, log_warning};
 use osal_rs::os::{System, Thread, ThreadFn as _};
-use osal_rs::utils::{Error, OnceBox, OsalRsBool, Result};
+use osal_rs::utils::{OsalRsBool, Result};
 
 use crate::drivers::gpio::{Gpio, InterruptType};
 use crate::drivers::platform::{GPIO_CONFIG_SIZE, GpioPeripheral, ThreadPriority};
 use crate::traits::relays::{ZoneFault, Relays as RaleayFn};
-use crate::traits::signal::Signal;
 use crate::traits::state::Initializable;
 
 const APP_TAG: &str = "Relays";
-
-
-use crate::define_signal;
-
-define_signal!(ZoneFaultSignal, ZONE_FAULT_SIGNAL);
-
-static CALLBACK_SET: OnceBox<fn(bits: EventBits)> = OnceBox::new();
-static CALLBACK_SET_FROM_ISR: OnceBox<fn(bits: EventBits)> = OnceBox::new();
-static CALLBACK_CLEAR: OnceBox<fn(bits: EventBits)> = OnceBox::new();
-static CALLBACK_CLEAR_FROM_ISRT: OnceBox<fn(bits: EventBits)> = OnceBox::new();
-
-impl ZoneFaultSignal {
-
-    pub(crate) fn set_callback(
-        callback_set:  fn(bits: EventBits),
-        callback_set_from_isr:  fn(bits: EventBits),
-        callback_clear:  fn(bits: EventBits),
-        callback_clear_from_isr:  fn(bits: EventBits)
-    ) {
-        let _ = CALLBACK_SET.get_or_try_init(|| {
-            Ok::<_, Error<'static>>(
-                callback_set
-            )
-        });
-        let _ = CALLBACK_SET_FROM_ISR.get_or_try_init(|| {
-            Ok::<_, Error<'static>>(
-                callback_set_from_isr
-            )
-        });
-        let _ = CALLBACK_CLEAR.get_or_try_init(|| {
-            Ok::<_, Error<'static>>(
-                callback_clear
-            )
-        });
-        let _ = CALLBACK_CLEAR_FROM_ISRT.get_or_try_init(|| {
-            Ok::<_, Error<'static>>(
-                callback_clear_from_isr
-            )
-        });
-    }
-
-    pub(crate) fn set(bit: ZoneFault) -> EventBits {
-        let bit = bit as EventBits;
-        let ret = <ZoneFaultSignal as Signal>::set(bit);
-        (CALLBACK_SET.get().unwrap())(bit);
-        ret
-    }
-
-    pub(crate) fn set_from_isr(bit: ZoneFault) -> Result<()> {
-        let bit = bit as EventBits;
-        let ret = <ZoneFaultSignal as Signal>::set_from_isr(bit);
-        (CALLBACK_SET_FROM_ISR.get().unwrap())(bit);
-        ret
-    }
-    
-    pub(crate) fn clear(bit: ZoneFault) -> EventBits{
-        let bit = bit as EventBits;
-
-        let ret = <ZoneFaultSignal as Signal>::clear(bit);
-        (CALLBACK_CLEAR.get().unwrap())(bit);
-        ret
-    }
-    
-    pub(crate) fn clear_from_isr(bit: ZoneFault) -> Result<()> {
-        let bit = bit as EventBits;
-        let ret = <ZoneFaultSignal as Signal>::clear_from_isr(bit);
-        (CALLBACK_CLEAR_FROM_ISRT.get().unwrap())(bit);
-        ret
-    }
-    
-}
-
 
 /// Feedback debounce, the RC filter settles in about 10 ms
 const FEEDBACK_SETTLE: Duration = Duration::from_millis(100);

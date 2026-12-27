@@ -26,7 +26,7 @@ use core::time::Duration;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use osal_rs::{log_debug, log_info};
-use osal_rs::os::types::StackType;
+use osal_rs::os::types::{EventBits, StackType};
 use osal_rs::os::{Mutex, MutexFn as _, System, Thread, ThreadFn, ThreadParam};
 use osal_rs::utils::{Error, Result};
 
@@ -39,10 +39,10 @@ use crate::apps::signals::status::{StatusFlag, StatusSignal};
 use crate::apps::sprinkler::Sprinkler;
 use crate::apps::system_led::SystemLed;
 use crate::apps::wifi::Wifi;
-use crate::drivers::date_time::DateTime;
-use crate::drivers::platform::{Hardware, LCDDisplay, ThreadPriority};
 use crate::apps::config::config_shared;
-use crate::drivers::relays::ZoneFaultSignal;
+use crate::drivers::date_time::DateTime;
+use crate::drivers::platform::{GpioPeripheral, Hardware, LCDDisplay, ThreadPriority};
+use crate::drivers::signals::zone::ZoneSignal;
 use crate::traits::hardware::HardwareFn;
 use crate::traits::rx_tx::SetOnReceive;
 use crate::traits::signal::Signal;
@@ -128,16 +128,16 @@ impl Initializable for AppMain{
         ErrorSignal::init()?;
         DisplaySignal::init()?;
 
-        ZoneFaultSignal::set_callback(
-            |bits| {
+        ZoneSignal::set_callback(
+            |zone: Option<GpioPeripheral>, bits: EventBits| {
                 
             }, 
-            |bits| {
+            |zone: Option<GpioPeripheral>, bits: EventBits| {
 
-            },|bits| {
+            },|zone: Option<GpioPeripheral>, bits: EventBits| {
 
             },
-            |bits| {
+            |zone: Option<GpioPeripheral>, bits: EventBits| {
 
             }
         );
