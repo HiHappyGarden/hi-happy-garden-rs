@@ -252,7 +252,7 @@ mod scenarios {
         }
         let _ = bench::control("shield reset");
         // GPIO 5 released: back to the shield with the feedback logic
-        let _ = relays.load_feedback_mode();
+        let _ = relays.load_feedback_enabled();
         relays.reset_faults();
     }
 
@@ -281,7 +281,7 @@ mod scenarios {
         repair();
         inject(case.faults)?;
         // GPIO 5 is read once at init: the NO_FEEDBACK cases drive it later
-        relays.load_feedback_mode()?;
+        relays.load_feedback_enabled()?;
 
         let on = relays.set_relay_state(case.zone, true);
         check(case, "on", on, case.on)?;

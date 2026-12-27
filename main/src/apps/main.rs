@@ -42,6 +42,7 @@ use crate::apps::wifi::Wifi;
 use crate::drivers::date_time::DateTime;
 use crate::drivers::platform::{Hardware, LCDDisplay, ThreadPriority};
 use crate::apps::config::config_shared;
+use crate::drivers::relays::ZoneFaultSignal;
 use crate::traits::hardware::HardwareFn;
 use crate::traits::rx_tx::SetOnReceive;
 use crate::traits::signal::Signal;
@@ -126,6 +127,20 @@ impl Initializable for AppMain{
         StatusSignal::init()?;
         ErrorSignal::init()?;
         DisplaySignal::init()?;
+
+        ZoneFaultSignal::set_callback(
+            |bits| {
+                
+            }, 
+            |bits| {
+
+            },|bits| {
+
+            },
+            |bits| {
+
+            }
+        );
 
         Config::shared().get_or_try_init(|| Ok::<_, Error>(Mutex::new(Config::default())))?;
 

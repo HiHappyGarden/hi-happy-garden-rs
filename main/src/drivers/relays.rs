@@ -24,13 +24,13 @@ pub(super) mod tests;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 
-use osal_rs::os::types::EventBits;
+use osal_rs::os::types::{EventBits, StackType};
 use osal_rs::{log_error, log_info, log_warning};
-use osal_rs::os::{System};
-use osal_rs::utils::{OsalRsBool, Result};
+use osal_rs::os::{System, Thread, ThreadFn as _};
+use osal_rs::utils::{Error, OnceBox, OsalRsBool, Result};
 
 use crate::drivers::gpio::{Gpio, InterruptType};
-use crate::drivers::platform::{GPIO_CONFIG_SIZE, GpioPeripheral};
+use crate::drivers::platform::{GPIO_CONFIG_SIZE, GpioPeripheral, ThreadPriority};
 use crate::traits::relays::{ZoneFault, Relays as RaleayFn};
 use crate::traits::signal::Signal;
 use crate::traits::state::Initializable;
@@ -42,36 +42,72 @@ use crate::define_signal;
 
 define_signal!(ZoneFaultSignal, ZONE_FAULT_SIGNAL);
 
+static CALLBACK_SET: OnceBox<fn(bits: EventBits)> = OnceBox::new();
+static CALLBACK_SET_FROM_ISR: OnceBox<fn(bits: EventBits)> = OnceBox::new();
+static CALLBACK_CLEAR: OnceBox<fn(bits: EventBits)> = OnceBox::new();
+static CALLBACK_CLEAR_FROM_ISRT: OnceBox<fn(bits: EventBits)> = OnceBox::new();
+
 impl ZoneFaultSignal {
 
-    pub(crate) fn set(bits: EventBits, callback:  fn(bits: EventBits)) -> EventBits {
-        let ret = <ZoneFaultSignal as Signal>::set(bits);
-        callback(bits);
+    pub(crate) fn set_callback(
+        callback_set:  fn(bits: EventBits),
+        callback_set_from_isr:  fn(bits: EventBits),
+        callback_clear:  fn(bits: EventBits),
+        callback_clear_from_isr:  fn(bits: EventBits)
+    ) {
+        let _ = CALLBACK_SET.get_or_try_init(|| {
+            Ok::<_, Error<'static>>(
+                callback_set
+            )
+        });
+        let _ = CALLBACK_SET_FROM_ISR.get_or_try_init(|| {
+            Ok::<_, Error<'static>>(
+                callback_set_from_isr
+            )
+        });
+        let _ = CALLBACK_CLEAR.get_or_try_init(|| {
+            Ok::<_, Error<'static>>(
+                callback_clear
+            )
+        });
+        let _ = CALLBACK_CLEAR_FROM_ISRT.get_or_try_init(|| {
+            Ok::<_, Error<'static>>(
+                callback_clear_from_isr
+            )
+        });
+    }
+
+    pub(crate) fn set(bit: ZoneFault) -> EventBits {
+        let bit = bit as EventBits;
+        let ret = <ZoneFaultSignal as Signal>::set(bit);
+        (CALLBACK_SET.get().unwrap())(bit);
         ret
     }
 
-    pub(crate) fn set_from_isr(bits: EventBits, callback:  fn(bits: EventBits)) -> Result<()> {
-        let ret = <ZoneFaultSignal as Signal>::set_from_isr(bits);
-        callback(bits);
+    pub(crate) fn set_from_isr(bit: ZoneFault) -> Result<()> {
+        let bit = bit as EventBits;
+        let ret = <ZoneFaultSignal as Signal>::set_from_isr(bit);
+        (CALLBACK_SET_FROM_ISR.get().unwrap())(bit);
         ret
     }
     
-    pub(crate) fn clear(bits: EventBits, callback:  fn(bits: EventBits)) -> EventBits{
-        let ret = <ZoneFaultSignal as Signal>::clear(bits);
-        callback(bits);
+    pub(crate) fn clear(bit: ZoneFault) -> EventBits{
+        let bit = bit as EventBits;
+
+        let ret = <ZoneFaultSignal as Signal>::clear(bit);
+        (CALLBACK_CLEAR.get().unwrap())(bit);
         ret
     }
     
-    pub(crate) fn clear_from_isr(bits: EventBits, callback:  fn(bits: EventBits)) -> Result<()> {
-        let ret = <ZoneFaultSignal as Signal>::clear_from_isr(bits);
-        callback(bits);
+    pub(crate) fn clear_from_isr(bit: ZoneFault) -> Result<()> {
+        let bit = bit as EventBits;
+        let ret = <ZoneFaultSignal as Signal>::clear_from_isr(bit);
+        (CALLBACK_CLEAR_FROM_ISRT.get().unwrap())(bit);
         ret
     }
     
 }
 
-
-//static Thread 
 
 /// Feedback debounce, the RC filter settles in about 10 ms
 const FEEDBACK_SETTLE: Duration = Duration::from_millis(100);
@@ -87,16 +123,19 @@ const SHORT_CURRENT_COUNTS: u32 = 328;
 /// `SupplySense` counts of a 20 V DC bus, the buck minimum input
 const MIN_SUPPLY_COUNTS: u32 = 1_880;
 
-pub(crate) struct Relays(Gpio<{GPIO_CONFIG_SIZE}>);
+const THREAD_NAME: &str = "app_relay_thr";
+const STACK_SIZE: StackType = 1_024;
+const TICK_INTERVAL_MS: u16 = 100;
 
-/// Outputs closed through [`Relays::write`], one bit per relay (see
-/// [`Relays::output_bit`]). `Gpio::read` does not serve outputs, so this is
-/// how `Relays` knows what it left on. Atomic: the overcurrent ISR writes it.
-// static CLOSED: AtomicU8 = AtomicU8::new(0);
+pub(crate) struct Relays(
+    Gpio<{GPIO_CONFIG_SIZE}>,
+    Thread
+);
+
 
 /// Set by the overcurrent ISR: opening K5 releases `OcFault`, so by the
 /// time the task looks the pin is high again and only this flag tells.
-static OC_TRIPPED: AtomicBool = AtomicBool::new(false);
+// static OC_TRIPPED: AtomicBool = AtomicBool::new(false);
 
 /// Shield with the relay feedback logic, read from `FaultBackEnabled` in
 /// [`Relays::init`]: GPIO 5 is fixed by the hardware, low (left free,
@@ -104,19 +143,12 @@ static OC_TRIPPED: AtomicBool = AtomicBool::new(false);
 /// checks are skipped and K5 is never driven.
 static FEEDBACK_ENABLED: AtomicBool = AtomicBool::new(true);
 
-// /// [`ZoneFault`] of each zone of [`ZONES`] under the
-// /// [`SYSTEM`](ZoneFault::SYSTEM) level, 0 for none. Kept across starts.
-// static ZONE_FAULTS: [AtomicU8; ZONES.len()] = [const { AtomicU8::new(0) }; ZONES.len()];
-
-// /// First [`SYSTEM`](ZoneFault::SYSTEM) level fault, 0 for none. While
-// /// set every switch-on is refused before K5 is touched.
-// static CRITICAL: AtomicU8 = AtomicU8::new(0);
-
 /// `OcFault` falling edge, in interrupt context: no mutex, no log. K5 is
 /// opened here at once, the comparator alone cuts nothing off (§5.4); the
 /// zone relay is left to the task, whose next check sees [`OC_TRIPPED`].
 extern "C" fn oc_fault_callback() {
-    OC_TRIPPED.store(true, Ordering::Release);
+    // OC_TRIPPED.store(true, Ordering::Release);
+    
     Relays::shared().open_master_from_isr();
 }
 
@@ -124,17 +156,26 @@ impl Initializable for Relays {
     fn init(&mut self) -> Result<()> {
         log_info!(APP_TAG, "Init relays");
 
-        let enabled = self.load_feedback_mode()?;
+        let enabled = self.load_feedback_enabled()?;
         log_info!(APP_TAG, "Relay feedback logic: {}", if enabled { "enabled" } else { "disabled (GPIO 5 high)" });
 
-        // Without the feedback logic there is no overcurrent comparator to listen to
         if enabled {
             self.0.set_interrupt(&GpioPeripheral::OcFault, InterruptType::FallingEdge, true, oc_fault_callback);
         }
 
-
-        // Turn off all relays at startup
         self.turn_off_all_relays()?;
+
+
+        self.1 = self.1.spawn_simple(move || {
+
+            loop {
+
+
+                
+                System::delay_with_to_tick(Duration::from_millis(TICK_INTERVAL_MS as u64));
+            }
+
+        })?;
 
         Ok(())
 
@@ -180,7 +221,10 @@ impl RaleayFn for Relays {
 impl Relays {
     #[inline]
     pub fn shared() -> Self {
-        Self(Gpio::shared())
+        Self(
+            Gpio::shared(), 
+            Thread::new_with_to_priority(THREAD_NAME, STACK_SIZE, ThreadPriority::Realtime)
+        )
     }
 
     /// The fault that concerns a zone: the [`SYSTEM`](ZoneFault::SYSTEM)
@@ -219,25 +263,22 @@ impl Relays {
         // log_info!(APP_TAG, "All relay faults reset");
     }
 
-    /// Records a fault, `None` clears the zone's own. A
-    /// [`SYSTEM`](ZoneFault::SYSTEM) one goes to [`CRITICAL`], where
-    /// the first is kept, whatever `zone`. A short or a system fault also
-    /// consumes the overcurrent trip that revealed it.
+
     fn set_fault(&self, zone: GpioPeripheral, fault: Option<ZoneFault>) {
         todo!("Implement fault retrieval logic for zone {:?} with fault {:?}", zone, fault);
-        //TODO: not impl
         // let code = fault.map_or(0, |f| f as u8);
         // match fault {
         //     Some(f) if f.level() == ZoneFault::SYSTEM => {
         //         OC_TRIPPED.store(false, Ordering::Release);
-        //         let _ = CRITICAL.compare_exchange(0, code, Ordering::AcqRel, Ordering::Acquire);
+        //         //let _ = CRITICAL.compare_exchange(0, code, Ordering::AcqRel, Ordering::Acquire);
         //     }
         //     _ => {
         //         if fault == Some(ZoneFault::Short) {
         //             OC_TRIPPED.store(false, Ordering::Release);
         //         }
         //         if let Some(index) = Self::zone_index(zone) {
-        //             ZONE_FAULTS[index].store(code, Ordering::Release);
+        //             //todo: not impl
+        //             //ZONE_FAULTS[index].store(code, Ordering::Release);
         //         }
         //     }
         // }
@@ -247,9 +288,9 @@ impl Relays {
     /// fault: blocking for the zones closed when it tripped, critical if
     /// none was.
     fn settle_trip(&self) {
-        if !OC_TRIPPED.load(Ordering::Acquire) {
-            return;
-        }
+        // if !OC_TRIPPED.load(Ordering::Acquire) {
+        //     return;
+        // }
         todo!("Implement settle_trip logic to handle overcurrent trip");
         //TODO: not impl
         // let closed = CLOSED.load(Ordering::Acquire);
@@ -273,9 +314,7 @@ impl Relays {
         todo!("Implement zone_index logic to find the index of a zone relay");
     }
 
-    /// Reads `FaultBackEnabled` into [`FEEDBACK_ENABLED`] and returns it.
-    /// Called by `init`; the tests call it again after driving GPIO 5.
-    pub(super) fn load_feedback_mode(&self) -> osal_rs::utils::Result<bool> {
+    pub(super) fn load_feedback_enabled(&self) -> Result<bool> {
         let enabled = self.0.read(&GpioPeripheral::FaultBackEnabled)? == 0;
         FEEDBACK_ENABLED.store(enabled, Ordering::Release);
         Ok(enabled)
@@ -490,7 +529,8 @@ impl Relays {
     /// read counts as active, the safe side.
     #[inline]
     fn overcurrent(&self) -> bool {
-        OC_TRIPPED.load(Ordering::Acquire) || self.0.read(&GpioPeripheral::OcFault).unwrap_or(0) == 0
+        //OC_TRIPPED.load(Ordering::Acquire) || self.0.read(&GpioPeripheral::OcFault).unwrap_or(0) == 0
+        todo!("Implement overcurrent logic to check if overcurrent is active");
     }
 
     /// The first zone, `except` aside, whose output is live (feedback low).
