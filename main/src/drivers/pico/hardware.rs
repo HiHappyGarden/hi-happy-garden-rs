@@ -29,7 +29,7 @@ use osal_rs::utils::{Error, Result};
 use crate::drivers::button::Button;
 use crate::drivers::date_time::DateTime;
 use crate::drivers::encoder::Encoder;
-use crate::drivers::error::{HardwareErrorSignal, HardwareErrorFlag};
+use crate::drivers::signals::error::{HardwareErrorSignal, HardwareErrorFlag};
 use crate::drivers::filesystem::{Filesystem, FsStat};
 use crate::drivers::i2c::I2C;
 use crate::drivers::pico::ffi::{hhg_get_unique_id, hhg_system_reset};

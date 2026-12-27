@@ -2,7 +2,7 @@ mod button;
 pub mod date_time;
 mod encoder;
 pub mod encrypt;
-pub mod error;
+pub mod signals;
 pub mod filesystem;
 mod gpio;
 mod i2c;
@@ -44,7 +44,7 @@ pub mod platform {
 /// follow), then pure logic, then the tests that drive real peripherals.
 #[cfg(feature = "tests")]
 pub(crate) fn run_all_tests(stats: &mut crate::tests::TestStats) {
-    error::tests::run_all_tests(stats);
+    signals::error::tests::run_all_tests(stats);
     date_time::tests::run_all_tests(stats);
     network::tests::run_all_tests(stats);
     encrypt::tests::run_all_tests(stats);

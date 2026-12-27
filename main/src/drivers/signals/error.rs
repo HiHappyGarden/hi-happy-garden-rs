@@ -21,7 +21,7 @@
 
 
 #[cfg(feature = "tests")]
-pub(super) mod tests;
+pub(in crate::drivers) mod tests;
 
 use core::fmt::Error;
 use core::fmt::{Display, Formatter};
@@ -104,7 +104,7 @@ macro_rules! set_hardware_error {
         if let Err(e) = $result {
             use crate::traits::signal::Signal;
             osal_rs::log_error!("HardwareErrorSignal", "Hardware error: {}: {}", $flag, e);
-            $crate::drivers::error::HardwareErrorSignal::set($flag.into());
+            $crate::drivers::signals::error::HardwareErrorSignal::set($flag.into());
         }
     };
 }

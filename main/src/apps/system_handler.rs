@@ -28,7 +28,7 @@ use osal_rs::os::types::EventBits;
 use crate::apps::parser::{Parser, at_cmd_response};
 use crate::apps::signals::error::ErrorSignal;
 use crate::apps::signals::status::{StatusFlag, StatusSignal};
-use crate::drivers::error::HardwareErrorSignal;
+use crate::drivers::signals::error::HardwareErrorSignal;
 use crate::drivers::filesystem::Filesystem;
 use crate::drivers::platform::Hardware;
 use crate::traits::signal::Signal;

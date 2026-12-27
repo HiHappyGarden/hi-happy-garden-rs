@@ -46,7 +46,7 @@ use crate::apps::sprinkler::schedule::ScheduleController;
 use crate::apps::sprinkler::zone::ZoneController;
 use crate::apps::system_handler::SystemHandler;
 use crate::apps::test_helpers::{with_test_user, TEST_EMAIL, TEST_PASSWORD};
-use crate::drivers::error::HardwareErrorSignal;
+use crate::drivers::signals::error::HardwareErrorSignal;
 use crate::tests::{TestStats, run_tests, test_assert, test_assert_eq};
 use crate::traits::rx_tx::{OnReceive, SetTransmit, Source};
 use crate::traits::signal::Signal;
