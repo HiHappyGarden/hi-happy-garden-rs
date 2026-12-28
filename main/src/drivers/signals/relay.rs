@@ -159,7 +159,14 @@ pub (in crate::drivers) fn new_relay_signal() -> Result<&'static mut RelaySignal
     }
 }
 
-pub(crate)  fn get_relay_signal() -> &'static mut RelaySignal {
+pub(crate)  fn shared_relay_signal() -> &'static RelaySignal {
+    unsafe {
+        let signal = & *&raw const RELAY_SIGNAL;
+        signal.get().expect("RelaySignal not initialized")
+    }
+}
+
+pub(crate)  fn shared_mut_relay_signal() -> &'static mut RelaySignal {
     unsafe {
         let signal = &mut *&raw mut RELAY_SIGNAL;
         signal.get_mut().expect("RelaySignal not initialized")

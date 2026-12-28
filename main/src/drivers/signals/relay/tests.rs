@@ -31,7 +31,7 @@ use osal_rs::os::ToTick;
 use osal_rs::os::types::EventBits;
 use osal_rs::utils::Result;
 
-use super::{RelaySignal, get_relay_signal};
+use super::{RelaySignal, shared_relay_signal};
 use crate::drivers::platform::GpioPeripheral::{self, LedRed, OcFault, Relay0, Relay1, Relay2, Relay3, RelayMaster};
 use crate::drivers::relays::RelayIndex;
 use crate::tests::{TestStats, run_tests, test_assert, test_assert_eq};
@@ -47,14 +47,14 @@ const WELDED: EventBits = ZoneFault::ZoneWelded as EventBits;
 /// Raises or clears on the shared signal, for the tests of the callbacks
 /// registered by the application: `RelaySignal::set` is private to the drivers.
 pub(crate) fn signal_shared(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>, set: bool) -> Result<()> {
-    let signal = get_relay_signal();
+    let signal = shared_relay_signal();
     if set { signal.set(relay, fault) } else { signal.clear(relay, fault) }.map(|_| ())
 }
 
 /// As [`signal_shared`], through the interrupt side.
 #[cfg(feature = "emulator")]
 pub(crate) fn signal_shared_from_isr(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>, set: bool) -> Result<()> {
-    let signal = get_relay_signal();
+    let signal = shared_relay_signal();
     if set { signal.set_from_isr(relay, fault) } else { signal.clear_from_isr(relay, fault) }
 }
 

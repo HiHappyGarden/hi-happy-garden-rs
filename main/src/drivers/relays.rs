@@ -24,13 +24,14 @@ pub(super) mod tests;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 
-use osal_rs::os::types::{StackType};
+use osal_rs::os::types::{EventBits, StackType};
 use osal_rs::{log_error, log_info, log_warning};
 use osal_rs::os::{System, Thread, ThreadFn as _};
-use osal_rs::utils::{Error, OsalRsBool, Result};
+use osal_rs::utils::{Error, OnceBox, OsalRsBool, Result};
 
 use crate::drivers::gpio::{Gpio, InterruptType};
 use crate::drivers::platform::{GPIO_CONFIG_SIZE, GpioPeripheral, ThreadPriority};
+use crate::drivers::signals::relay::shared_relay_signal;
 use crate::traits::relays::{ZoneFault, Relays as RaleayFn};
 use crate::traits::state::Initializable;
 
@@ -54,6 +55,7 @@ const THREAD_NAME: &str = "app_relay_thr";
 const STACK_SIZE: StackType = 1_024;
 const TICK_INTERVAL_MS: u16 = 100;
 
+static THREAD: OnceBox<Thread> = OnceBox::new();
 
 #[repr(u8)]
 pub(super) enum RelayIndex {
@@ -81,13 +83,7 @@ impl TryInto<RelayIndex> for  GpioPeripheral {
 
 pub(crate) struct Relays(
     Gpio<{GPIO_CONFIG_SIZE}>,
-    Thread
 );
-
-
-/// Set by the overcurrent ISR: opening K5 releases `OcFault`, so by the
-/// time the task looks the pin is high again and only this flag tells.
-// static OC_TRIPPED: AtomicBool = AtomicBool::new(false);
 
 /// Shield with the relay feedback logic, read from `FaultBackEnabled` in
 /// [`Relays::init`]: GPIO 5 is fixed by the hardware, low (left free,
@@ -96,12 +92,12 @@ pub(crate) struct Relays(
 static FEEDBACK_ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// `OcFault` falling edge, in interrupt context: no mutex, no log. K5 is
-/// opened here at once, the comparator alone cuts nothing off (§5.4); the
-/// zone relay is left to the task, whose next check sees [`OC_TRIPPED`].
+/// opened here at once, the comparator alone cuts nothing off (§5.4).
 extern "C" fn oc_fault_callback() {
-    // OC_TRIPPED.store(true, Ordering::Release);
-    
     Relays::shared().open_master_from_isr();
+    if let Err(e) = shared_relay_signal().set_from_isr(None, Some(ZoneFault::Overcurrent)) {
+        panic!("RelaySignal set_from_isr failed: {:?}", e);
+    };
 }
 
 impl Initializable for Relays {
@@ -117,16 +113,18 @@ impl Initializable for Relays {
 
         self.turn_off_all_relays()?;
 
+        THREAD.get_or_try_init(|| {
+            Thread::new_with_to_priority(THREAD_NAME, STACK_SIZE, ThreadPriority::Realtime)
+            .spawn_simple(move || {
 
-        self.1 = self.1.spawn_simple(move || {
-
-            loop {
+                loop {
 
 
-                
-                System::delay_with_to_tick(Duration::from_millis(TICK_INTERVAL_MS as u64));
-            }
 
+                    System::delay_with_to_tick(Duration::from_millis(TICK_INTERVAL_MS as u64));
+                }
+
+            })
         })?;
 
         Ok(())
@@ -173,10 +171,7 @@ impl RaleayFn for Relays {
 impl Relays {
     #[inline]
     pub fn shared() -> Self {
-        Self(
-            Gpio::shared(), 
-            Thread::new_with_to_priority(THREAD_NAME, STACK_SIZE, ThreadPriority::Realtime)
-        )
+        Self(Gpio::shared())
     }
 
     /// The fault that concerns a zone: the [`SYSTEM`](ZoneFault::SYSTEM)
@@ -211,7 +206,7 @@ impl Relays {
         //     fault.store(0, Ordering::Release);
         // }
         // CRITICAL.store(0, Ordering::Release);
-        // OC_TRIPPED.store(false, Ordering::Release);
+        shared_relay_signal().clear(None, Some(ZoneFault::Overcurrent)).ok();
         // log_info!(APP_TAG, "All relay faults reset");
     }
 
@@ -240,9 +235,9 @@ impl Relays {
     /// fault: blocking for the zones closed when it tripped, critical if
     /// none was.
     fn settle_trip(&self) {
-        // if !OC_TRIPPED.load(Ordering::Acquire) {
-        //     return;
-        // }
+        if shared_relay_signal().get().1 & ZoneFault::Overcurrent as EventBits == 0 {
+            return;
+        }
         todo!("Implement settle_trip logic to handle overcurrent trip");
         //TODO: not impl
         // let closed = CLOSED.load(Ordering::Acquire);
@@ -481,10 +476,11 @@ impl Relays {
     /// read counts as active, the safe side.
     #[inline]
     fn overcurrent(&self) -> bool {
-        //OC_TRIPPED.load(Ordering::Acquire) || self.0.read(&GpioPeripheral::OcFault).unwrap_or(0) == 0
-        todo!("Implement overcurrent logic to check if overcurrent is active");
+        shared_relay_signal().get().1 & ZoneFault::Overcurrent as EventBits != 0
+            || self.0.read(&GpioPeripheral::OcFault).unwrap_or(0) == 0
     }
 
+    
     /// The first zone, `except` aside, whose output is live (feedback low).
     /// A failed read counts as live, the safe side.
     fn live_zone(&self, except: Option<GpioPeripheral>) -> Option<GpioPeripheral> {

@@ -52,3 +52,9 @@ La sequenza di accensione (passi 0–4) e lo spegnimento sono già implementati.
 | T4 | 24 V che mancano durante l'irrigazione | Nessun guasto del relè, partenze sospese |
 | T5 | K5 incollato rilevato al passo 2b dello spegnimento | Errore critico |
 | T6 | ~~Seconda partenza dopo un errore critico~~ Fatto (`test_critical_latch`) | Rifiutata **senza** chiudere K5 |
+
+## Sistema
+
+| # | Priorità | Funzionalità | Stato attuale | Cosa serve | Rif. |
+|---|---|---|---|---|---|
+| S1 | Alta | Watchdog hardware | Nessun watchdog attivo: `watchdog_reboot` è usato solo per il riavvio comandato. Il panic handler di `osal-rs` stampa e resta in `loop {}`: dopo un panic (anche in `oc_fault_callback`) la scheda resta bloccata, e l'altro core può continuare e richiudere K5 | Attivare il watchdog dell'RP2350 e alimentarlo da un solo punto, solo se i task critici (relè, `Sprinkler`, FSM principale) hanno dato segno di vita su entrambi i core; mai da un'ISR o da un timer hardware, che possono girare anche con i task bloccati. Timeout più lungo delle operazioni bloccanti (sequenza dei relè, scritture in flash, Wi-Fi). Al riavvio: verificare che K5 e i relè di zona restino aperti, registrare la causa (`watchdog_caused_reboot`) e decidere come evitare riavvii continui. Prevedere la pausa durante il debug e un modello nell'emulatore | `src/pico/hhg-system-wrapper.c`, `osal-rs/osal-rs/src/lib.rs`, punto 1e |

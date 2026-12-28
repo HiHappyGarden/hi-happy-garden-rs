@@ -42,7 +42,7 @@ use crate::apps::wifi::Wifi;
 use crate::apps::config::config_shared;
 use crate::drivers::date_time::DateTime;
 use crate::drivers::platform::{GpioPeripheral, Hardware, LCDDisplay, ThreadPriority};
-use crate::drivers::signals::relay::get_relay_signal;
+use crate::drivers::signals::relay::shared_mut_relay_signal;
 use crate::traits::hardware::HardwareFn;
 use crate::traits::relays::ZoneFault;
 use crate::traits::rx_tx::SetOnReceive;
@@ -180,7 +180,7 @@ impl AppMain {
     }
 
     fn set_relay_callbacks() {
-        get_relay_signal().set_callbacks(
+        shared_mut_relay_signal().set_callbacks(
             |relay, fault| {
                 log_debug!(APP_TAG, "RelaySignal set callback: relay={:?}, fault={:?}", relay, fault);
                 if let Some(fault) = fault {

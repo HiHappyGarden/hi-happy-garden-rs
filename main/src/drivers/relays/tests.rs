@@ -129,13 +129,19 @@ fn test_faults_all() -> Result<()> {
 #[cfg(feature = "emulator")]
 mod scenarios {
     use alloc::format;
+    use core::time::Duration;
 
     use osal_rs::log_error;
-    use osal_rs::utils::{Error, Result};
+    use osal_rs::os::System;
+    use osal_rs::os::types::EventBits;
+    use osal_rs::utils::{Error, OsalRsBool, Result};
 
     use super::{Relays, RelaysFn, TAG};
     use crate::drivers::emulator::bench;
-    use crate::drivers::platform::GpioPeripheral::{self, Relay0, Relay1, Relay2, Relay3, RelayMaster};
+    use crate::drivers::gpio::InterruptType;
+    use crate::drivers::platform::GpioPeripheral::{self, OcFault, Relay0, Relay1, Relay2, Relay3, RelayMaster};
+    use crate::drivers::relays::oc_fault_callback;
+    use crate::drivers::signals::relay::shared_relay_signal;
     use crate::traits::relays::ZoneFault;
     use crate::tests::{test_assert, test_assert_eq};
 
@@ -291,6 +297,82 @@ mod scenarios {
         Ok(())
     }
 
+    /// Longest wait for the interrupt, which the emulator raises on a thread
+    const IRQ_TIMEOUT_MS: u32 = 500;
+
+    /// The overcurrent trip latched by the ISR on the shared signal
+    fn tripped() -> bool {
+        shared_relay_signal().get().1 & ZoneFault::Overcurrent as EventBits != 0
+    }
+
+    /// Enables or disables the interrupt of `OcFault` on the real callback:
+    /// other tests leave their own on the pin.
+    fn oc_interrupt(enable: bool) -> OsalRsBool {
+        Relays::shared().0.set_interrupt(&OcFault, InterruptType::FallingEdge, enable, oc_fault_callback)
+    }
+
+    /// Runs `test` on a repaired shield and leaves it repaired, `OcFault`
+    /// released and its interrupt enabled as `Relays::init` does.
+    fn with_oc_fault(test: fn(&Relays) -> Result<()>) -> Result<()> {
+        let relays = Relays::shared();
+        repair();
+        let ret = test(&relays);
+        let _ = bench::control("oc clear");
+        oc_interrupt(true);
+        repair();
+        ret
+    }
+
+    /// `OcFault` low with no edge seen by the ISR, as when it is already low
+    /// at power up: the pin alone tells the overcurrent.
+    pub(super) fn test_overcurrent_pin() -> Result<()> {
+        with_oc_fault(|relays| {
+            test_assert_eq!(oc_interrupt(false), OsalRsBool::True);
+            test_assert!(!relays.overcurrent(), "overcurrent at rest");
+
+            inject(&["oc fault"])?;
+            test_assert!(!tripped(), "tripped with the interrupt disabled");
+            test_assert!(relays.overcurrent(), "OcFault low not seen");
+            // No trip to settle: switching off is allowed as usual
+            test_assert_eq!(relays.set_relay_state(Relay0, false), Ok(()));
+            test_assert!(!tripped(), "the pin level latched a trip");
+
+            inject(&["oc clear"])?;
+            test_assert!(!relays.overcurrent(), "OcFault released but still in overcurrent");
+            Ok(())
+        })
+    }
+
+    /// The ISR opens K5 and latches the trip, which outlives the release of
+    /// `OcFault` until the manual reset.
+    pub(super) fn test_overcurrent_trip() -> Result<()> {
+        with_oc_fault(|relays| {
+            test_assert_eq!(oc_interrupt(true), OsalRsBool::True);
+            test_assert_eq!(relays.write(RelayMaster, true), OsalRsBool::True);
+            test_assert_eq!(bench::relay_output(RelayMaster), Some(true));
+
+            inject(&["oc fault"])?;
+            for _ in 0..IRQ_TIMEOUT_MS {
+                if tripped() {
+                    break;
+                }
+                System::delay_with_to_tick(Duration::from_millis(1));
+            }
+            test_assert!(tripped(), "trip not latched");
+            // K5 first, then the signal: once tripped it is already open
+            test_assert_eq!(bench::relay_output(RelayMaster), Some(false), "K5 left closed");
+
+            inject(&["oc clear"])?;
+            test_assert_eq!(relays.0.read(&OcFault)?, 1);
+            test_assert!(relays.overcurrent(), "trip lost with OcFault released");
+
+            relays.reset_faults();
+            test_assert!(!tripped(), "trip not reset");
+            test_assert!(!relays.overcurrent(), "overcurrent after the reset");
+            Ok(())
+        })
+    }
+
     /// A blocking fault outlives the repair of the shield: only the manual
     /// reset of the zone lets it start again.
     pub(super) fn test_zone_reset() -> Result<()> {
@@ -381,7 +463,7 @@ mod scenarios {
 }
 
 #[cfg(feature = "emulator")]
-use scenarios::{test_critical_latch, test_fault_scenarios, test_zone_reset};
+use scenarios::{test_critical_latch, test_fault_scenarios, test_overcurrent_pin, test_overcurrent_trip, test_zone_reset};
 
 pub(crate) fn run_all_tests(stats: &mut TestStats) {
     run_tests!(TAG, stats;
@@ -394,5 +476,11 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_pulse_each_relay,
     );
     #[cfg(feature = "emulator")]
-    run_tests!(TAG, stats; test_fault_scenarios, test_zone_reset, test_critical_latch);
+    run_tests!(TAG, stats;
+        test_overcurrent_pin,
+        test_overcurrent_trip,
+        test_fault_scenarios,
+        test_zone_reset,
+        test_critical_latch,
+    );
 }
