@@ -218,12 +218,41 @@ impl Relays {
         let _ = shared_relay_signal().clear_all(true, true);
     }
 
+    /// Latches `zone_fault` on `relay` and acts on its level:
+    /// - [`WARNING`](ZoneFault::WARNING): an open circuit leaves the zone on
+    ///   and returns `Ok`, any other one is a failed step, handled as below
+    /// - [`ZONE`](ZoneFault::ZONE) and [`SYSTEM`](ZoneFault::SYSTEM): the
+    ///   zone relay and K5 are opened, the fault is returned as `Err`
+    ///
+    /// `None` drops the faults of the zone, as [`Relays::reset_zone`] does.
+    fn set_fault(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<(), ZoneFault> {
+        let Some(fault) = zone_fault else {
+            // Not through RelaySignal::set: it would mark the relay in fault
+            if let Some(zone) = relay {
+                self.reset_zone(zone);
+            }
+            return Ok(())
+        };
 
-    fn set_fault(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<(Option<GpioPeripheral>, Option<ZoneFault>)> {
-        
-        shared_relay_signal().set(relay, zone_fault)?;
+        let ret = match fault.level() {
+            ZoneFault::WARNING if fault == ZoneFault::OpenCircuit => Ok(()),
+            // ZONE too opens K5: one zone at a time, it has nothing else to
+            // feed. Without a relay the sequence has not closed anything yet
+            _ => {
+                if let Some(zone) = relay {
+                    self.abort(zone);
+                }
+                Err(fault)
+            }
+        };
 
-        (zone, fault)
+        // After the abort: the valves are cut off before anything else.
+        // The caller needs the shield fault, not the reason it was not latched
+        if let Err(e) = shared_relay_signal().set(relay, Some(fault)) {
+            log_error!(APP_TAG, "Fault {:?} on {:?} not latched: {:?}", fault, relay, e);
+        }
+
+        ret
     }
 
     /// Turns an overcurrent trip of the ISR, outside a switch-on, into a
@@ -250,11 +279,6 @@ impl Relays {
         // }
     }
 
-    /// Position of a zone relay in [`ZONES`].
-    fn zone_index(zone: GpioPeripheral) -> Option<usize> {
-        // ZONES.iter().position(|z| *z == zone)
-        todo!("Implement zone_index logic to find the index of a zone relay");
-    }
 
     pub(super) fn load_feedback_enabled(&self) -> Result<bool> {
         let enabled = self.0.read(&GpioPeripheral::FaultBackEnabled)? == 0;
@@ -337,8 +361,8 @@ impl Relays {
     /// left open and `false` is returned; an open circuit is only a warning.
     fn set_state_true(&self, relay_index: GpioPeripheral) -> Result<(), ZoneFault> {
         let Some(relay_fb) = Self::get_relay_feedback(relay_index) else {
-            //log_error!(APP_TAG, "Invalid relay index: {:?}", relay_index);
-            return Err(ZoneFault::NotZoneRelay)
+            log_error!(APP_TAG, "Invalid relay index: {:?}", relay_index);
+            return self.set_fault(None, Some(ZoneFault::NotZoneRelay))
         };
 
         if !Self::feedback_enabled() {
@@ -354,13 +378,11 @@ impl Relays {
         // Step 0: offset calibration, nothing may draw current at rest
         let Some((offset, rest)) = self.measure_current(None) else {
             log_error!(APP_TAG, "Valve current not readable, not starting");
-            return Err(ZoneFault::UnhandledError)
+            return self.set_fault(None, Some(ZoneFault::UnhandledError))
         };
         if rest > MIN_CURRENT_COUNTS {
             log_error!(APP_TAG, "Current at rest ({} counts): relay welded", rest);
-            self.set_fault(relay_index, Some(ZoneFault::RestCurrent));
-            self.abort(relay_index);
-            return Err(ZoneFault::RestCurrent) //todo: back right ZoneFault
+            return self.set_fault(Some(relay_index), Some(ZoneFault::RestCurrent))
         }
 
         // Step 1: preliminary checks. A trip left by an earlier run is
@@ -368,94 +390,76 @@ impl Relays {
         let supply = self.0.read(&GpioPeripheral::SupplySense).unwrap_or(0);
         if supply < MIN_SUPPLY_COUNTS {
             log_warning!(APP_TAG, "No 24 V ({} counts): start suspended", supply);
+            // Not latched: the 24 V coming back needs no reset (§7)
             return Err(ZoneFault::NoSupply)
         }
         if self.overcurrent() {
             log_error!(APP_TAG, "Overcurrent active at rest: not starting");
-            self.set_fault(relay_index, Some(ZoneFault::Overcurrent));
-            return Err(ZoneFault::Overcurrent)
+            return self.set_fault(Some(relay_index), Some(ZoneFault::Overcurrent))
         }
         if let Some(zone) = self.live_zone(None) {
             // K5 commanded open: a live zone means K5 is welded too
             log_error!(APP_TAG, "Zone {:?} live without K5: master and zone relays welded", zone);
-            self.set_fault(relay_index, Some(ZoneFault::MasterWelded));
-            //return self.abort(relay_index);
-            return Err(ZoneFault::MasterWelded) //todo: back right ZoneFault
+            return self.set_fault(Some(relay_index), Some(ZoneFault::MasterWelded))
         }
 
         // Step 2: K5 alone feeds no zone
         if self.write(GpioPeripheral::RelayMaster, true) == OsalRsBool::False {
             log_error!(APP_TAG, "Failed to set relay master to 1");
-            //return self.abort(relay_index);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return self.set_fault(Some(relay_index), Some(ZoneFault::UnhandledError))
         }
         System::delay_with_to_tick(FEEDBACK_SETTLE);
         if self.overcurrent() {
             log_error!(APP_TAG, "Overcurrent with K5 alone: master valve shorted");
-            self.set_fault(relay_index, Some(ZoneFault::MasterShort));
-            //return self.abort(relay_index);
-            return Err(ZoneFault::MasterShort) //todo: back right ZoneFault
+            return self.set_fault(Some(relay_index), Some(ZoneFault::MasterShort))
         }
         if let Some(zone) = self.live_zone(None) {
             log_error!(APP_TAG, "Zone {:?} live with K5 alone: relay welded", zone);
-            self.set_fault(relay_index, Some(ZoneFault::ZoneWelded));
-            //return self.abort(relay_index);
-            return Err(ZoneFault::ZoneWelded) //todo: back right ZoneFault
+            return self.set_fault(Some(relay_index), Some(ZoneFault::ZoneWelded))
         }
         // Past the master valve inrush, its current is the open circuit base
         System::delay_with_to_tick(INRUSH_END - FEEDBACK_SETTLE);
         let Some((_, base)) = self.measure_current(Some(offset)) else {
-            log_error!(APP_TAG, "Valve current not readable");
-            //return self.abort(relay_index);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            log_error!(APP_TAG, "Valve current not readable");            
+            return self.set_fault(Some(relay_index), Some(ZoneFault::UnhandledError))
         };
 
         // Step 3: the zone output goes live, and only that one
         if self.write(relay_index, true) == OsalRsBool::False {
             log_error!(APP_TAG, "Failed to set relay {:?} to 1", relay_index);
-            //return self.abort(relay_index);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return self.set_fault(Some(relay_index), Some(ZoneFault::UnhandledError))
         }
         System::delay_with_to_tick(FEEDBACK_SETTLE);
         // A short collapses the output too: it comes before the feedback
         if self.overcurrent() {
             log_error!(APP_TAG, "Overcurrent on {:?}: zone shorted", relay_index);
-            self.set_fault(relay_index, Some(ZoneFault::Short));
-            //return self.abort(relay_index);
-            return Err(ZoneFault::Short) //todo: back right ZoneFault
+            return self.set_fault(Some(relay_index), Some(ZoneFault::Short))
         }
         if self.0.read(&relay_fb).unwrap_or(1) == 1 {
             log_error!(APP_TAG, "Relay {:?} not closing: no voltage on the zone", relay_index);
-            self.set_fault(relay_index, Some(ZoneFault::NoClose));
-            // return self.abort(relay_index);
-            return Err(ZoneFault::NoClose) //todo: back right ZoneFault
+            return self.set_fault(Some(relay_index), Some(ZoneFault::NoClose))
         }
         if let Some(zone) = self.live_zone(Some(relay_index)) {
             log_error!(APP_TAG, "Zone {:?} live too: relay welded", zone);
-            self.set_fault(relay_index, Some(ZoneFault::ZoneWelded));
-            //return self.abort(relay_index);
-            return Err(ZoneFault::ZoneWelded) //todo: back right ZoneFault
+            return self.set_fault(Some(relay_index), Some(ZoneFault::ZoneWelded))
         }
 
         // Step 4: end of the inrush, the zone current alone
         System::delay_with_to_tick(INRUSH_END - FEEDBACK_SETTLE);
         let Some((_, total)) = self.measure_current(Some(offset)) else {
             log_error!(APP_TAG, "Valve current not readable");
-            //return self.abort(relay_index);
-            return Err(ZoneFault::UnhandledError) //todo: back right ZoneFault
+            return self.set_fault(Some(relay_index), Some(ZoneFault::UnhandledError))
         };
         let zone = total.saturating_sub(base);
         if self.overcurrent() || zone > SHORT_CURRENT_COUNTS {
             log_error!(APP_TAG, "Zone {:?} shorted ({} counts)", relay_index, zone);
-            self.set_fault(relay_index, Some(ZoneFault::Short));
-            //return self.abort(relay_index);
-            return Err(ZoneFault::Short)
+            return self.set_fault(Some(relay_index), Some(ZoneFault::Short))
         }
         if zone < MIN_CURRENT_COUNTS {
             log_warning!(APP_TAG, "Zone {:?} open circuit ({} counts): watering goes on", relay_index, zone);
-            self.set_fault(relay_index, Some(ZoneFault::OpenCircuit));
+            return self.set_fault(Some(relay_index), Some(ZoneFault::OpenCircuit))
         } else {
-            self.set_fault(relay_index, None);
+            let _ = self.set_fault(Some(relay_index), None);
         }
 
         Ok(())
@@ -540,9 +544,9 @@ impl Relays {
         // live, the safe side
         if self.0.read(&relay_fb).unwrap_or(0) == 0 {
             log_error!(APP_TAG, "Relay {:?} welded: output still live, opening master", relay_index);
-            self.set_fault(relay_index, Some(ZoneFault::ZoneWelded));
+            let ret = self.set_fault(Some(relay_index), Some(ZoneFault::ZoneWelded));
             self.write(GpioPeripheral::RelayMaster, false);
-            return Err(ZoneFault::ZoneWelded)
+            return ret
         }
 
         // Step 2b: one zone at a time, so this was the last one and K5 has
@@ -550,7 +554,7 @@ impl Relays {
         // left, once CLOSED is implemented
         if self.write(GpioPeripheral::RelayMaster, false) == OsalRsBool::False {
             log_error!(APP_TAG, "Failed to set relay master to 0");
-            return Err(ZoneFault::GPIOFail)
+            return self.set_fault(Some(relay_index), Some(ZoneFault::GPIOFail))
         }
         System::delay_with_to_tick(FEEDBACK_SETTLE);
 
@@ -560,8 +564,7 @@ impl Relays {
         let rest = self.measure_current(None).map_or(u32::MAX, |(_, rms)| rms);
         if rest > MIN_CURRENT_COUNTS {
             log_error!(APP_TAG, "Current with K5 open ({} counts): master relay welded", rest);
-            self.set_fault(relay_index, Some(ZoneFault::MasterWelded));
-            return Err(ZoneFault::MasterWelded)
+            return self.set_fault(Some(relay_index), Some(ZoneFault::MasterWelded))
         }
 
         Ok(())

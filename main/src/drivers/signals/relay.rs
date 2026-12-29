@@ -42,7 +42,7 @@ pub(crate) struct RelaySignal {
     clear_all: fn(relay: bool, fault: bool)
 }
 
-impl RelaySignal {    }
+impl RelaySignal {
 
     pub (in crate::drivers) fn new() -> Result<Self> {
         Ok(Self{
@@ -73,9 +73,9 @@ impl RelaySignal {    }
         (self.relay.get(), self.fault.get())
     }
  
-    pub (in crate::drivers) fn get_from_isr(&self) -> (EventBits, EventBits) {
-        (self.relay.get_from_isr(), self.fault.get_from_isr())
-    }
+    // pub (in crate::drivers) fn get_from_isr(&self) -> (EventBits, EventBits) {
+    //     (self.relay.get_from_isr(), self.fault.get_from_isr())
+    // }
     
     pub (in crate::drivers) fn set(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<(EventBits, EventBits)> {
         let ret_zone = if let Some(relay) = relay {
@@ -132,13 +132,12 @@ impl RelaySignal {    }
 
     pub (in crate::drivers) fn clear_all(&self, relay: bool, zone_fault: bool) -> Result<(EventBits, EventBits)> {
 
-
-        let ret = match (relay, zone_fault) {
-            (false, false) => (0, 0),
-            (true, false) => (self.relay.set(0), 0),
-            (false, true) => (0, self.fault.set(0)),
-            (true, true) => (self.relay.set(0), self.fault.set(0)),
-        };
+        // Only the bits that are up: FreeRTOS reserves the top ones of an
+        // event group, a full mask would trip its assert
+        let ret = (
+            if relay { self.relay.clear(self.relay.get()) } else { 0 },
+            if zone_fault { self.fault.clear(self.fault.get()) } else { 0 },
+        );
 
         (self.clear_all)(relay, zone_fault);
         
@@ -146,9 +145,9 @@ impl RelaySignal {    }
 
     }
 
-    pub (in crate::drivers) fn wait(&self, mask: EventBits, timeout_ticks: TickType) -> EventBits {
-        self.relay.wait(mask, false, timeout_ticks)
-    }
+    // pub (in crate::drivers) fn wait(&self, mask: EventBits, timeout_ticks: TickType) -> EventBits {
+    //     self.relay.wait(mask, false, timeout_ticks)
+    // }
 }
 
 
