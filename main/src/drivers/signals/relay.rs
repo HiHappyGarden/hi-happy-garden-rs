@@ -38,10 +38,11 @@ pub(crate) struct RelaySignal {
     set: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>),
     set_from_isr: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>),
     clear: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>),
-    clear_from_isr: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>)
+    clear_from_isr: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>),
+    clear_all: fn(relay: bool, fault: bool)
 }
 
-impl RelaySignal {
+impl RelaySignal {    }
 
     pub (in crate::drivers) fn new() -> Result<Self> {
         Ok(Self{
@@ -50,7 +51,8 @@ impl RelaySignal {
             set: |_,_| {},
             set_from_isr: |_,_| {},
             clear: |_,_| {},
-            clear_from_isr: |_,_| {}
+            clear_from_isr: |_,_| {},
+            clear_all: |_,_| {}
         })
     }
 
@@ -127,21 +129,21 @@ impl RelaySignal {
 
         Ok((ret_zone, ret_fault))
     }
-    
-    pub (in crate::drivers) fn clear_from_isr(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<()> {
-        if let Some(relay) = relay {
-            let index: RelayIndex = relay.try_into()?;
 
-            self.relay.clear_from_isr(index as EventBits)?;
-        }
+    pub (in crate::drivers) fn clear_all(&self, relay: bool, zone_fault: bool) -> Result<(EventBits, EventBits)> {
 
-        if let Some(zone_fault) = zone_fault {
-            self.fault.clear_from_isr(zone_fault as EventBits)?;
-        }
 
-        (self.clear_from_isr)(relay, zone_fault);
+        let ret = match (relay, zone_fault) {
+            (false, false) => (0, 0),
+            (true, false) => (self.relay.set(0), 0),
+            (false, true) => (0, self.fault.set(0)),
+            (true, true) => (self.relay.set(0), self.fault.set(0)),
+        };
 
-        Ok(())
+        (self.clear_all)(relay, zone_fault);
+        
+        Ok(ret)
+
     }
 
     pub (in crate::drivers) fn wait(&self, mask: EventBits, timeout_ticks: TickType) -> EventBits {

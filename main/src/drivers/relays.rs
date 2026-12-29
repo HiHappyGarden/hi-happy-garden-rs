@@ -81,9 +81,7 @@ impl TryInto<RelayIndex> for  GpioPeripheral {
     }
 }
 
-pub(crate) struct Relays(
-    Gpio<{GPIO_CONFIG_SIZE}>,
-);
+pub(crate) struct Relays(Gpio<{GPIO_CONFIG_SIZE}>);
 
 /// Shield with the relay feedback logic, read from `FaultBackEnabled` in
 /// [`Relays::init`]: GPIO 5 is fixed by the hardware, low (left free,
@@ -109,7 +107,7 @@ impl Initializable for Relays {
 
         if enabled {
             self.0.set_interrupt(&GpioPeripheral::OcFault, InterruptType::FallingEdge, true, oc_fault_callback);
-        }
+        }    
 
         self.turn_off_all_relays()?;
 
@@ -189,10 +187,26 @@ impl Relays {
     /// fault stays latched. `false` for what is not a zone relay.
     #[allow(dead_code)] // no caller yet: panel, AT, HA (documents/todo.md 1a-1c)
     pub fn reset_zone(&self, zone: GpioPeripheral) -> bool {
-        if Self::zone_index(zone).is_none() {
+        if Self::get_relay_feedback(zone).is_none() {
             return false;
         }
-        self.set_fault(zone, None);
+
+        let signal = shared_relay_signal();
+        if signal.clear(Some(zone), None).is_err() {
+            return false;
+        }
+
+        // The fault bits are shared by all the zones: they go away only with
+        // the last zone in fault, or another one would lose its own
+        let (relays, faults) = signal.get();
+        if relays == 0 {
+            for fault in ZoneFault::faults(faults as usize).into_iter().flatten().filter(|f| f.level() < ZoneFault::SYSTEM) {
+                if signal.clear(Some(zone), Some(fault)).is_err() {
+                    return false;
+                }
+            }
+        }
+
         log_info!(APP_TAG, "Zone {:?} fault reset", zone);
         true
     }
@@ -201,34 +215,15 @@ impl Relays {
     /// and a pending overcurrent trip included.
     #[allow(dead_code)] // no caller yet: panel, AT, HA (documents/todo.md 1a-1c)
     pub fn reset_faults(&self) {
-        //TODO: not impl
-        // for fault in &ZONE_FAULTS {
-        //     fault.store(0, Ordering::Release);
-        // }
-        // CRITICAL.store(0, Ordering::Release);
-        shared_relay_signal().clear(None, Some(ZoneFault::Overcurrent)).ok();
-        // log_info!(APP_TAG, "All relay faults reset");
+        let _ = shared_relay_signal().clear_all(true, true);
     }
 
 
-    fn set_fault(&self, zone: GpioPeripheral, fault: Option<ZoneFault>) {
-        todo!("Implement fault retrieval logic for zone {:?} with fault {:?}", zone, fault);
-        // let code = fault.map_or(0, |f| f as u8);
-        // match fault {
-        //     Some(f) if f.level() == ZoneFault::SYSTEM => {
-        //         OC_TRIPPED.store(false, Ordering::Release);
-        //         //let _ = CRITICAL.compare_exchange(0, code, Ordering::AcqRel, Ordering::Acquire);
-        //     }
-        //     _ => {
-        //         if fault == Some(ZoneFault::Short) {
-        //             OC_TRIPPED.store(false, Ordering::Release);
-        //         }
-        //         if let Some(index) = Self::zone_index(zone) {
-        //             //todo: not impl
-        //             //ZONE_FAULTS[index].store(code, Ordering::Release);
-        //         }
-        //     }
-        // }
+    fn set_fault(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<(Option<GpioPeripheral>, Option<ZoneFault>)> {
+        
+        shared_relay_signal().set(relay, zone_fault)?;
+
+        (zone, fault)
     }
 
     /// Turns an overcurrent trip of the ISR, outside a switch-on, into a
