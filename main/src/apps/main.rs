@@ -207,6 +207,25 @@ impl AppMain {
                     let _ = StatusSignal::clear_from_isr(Self::fault_flag(relay, fault).into());
                 }
             },
+            |relay, fault| {
+                log_debug!(APP_TAG, "RelaySignal clear_all callback: relay={}, fault={}", relay, fault);
+                if fault {
+                    // Only the relay bits: both signals carry other errors too
+                    let faults = ZoneFault::faults(usize::MAX)
+                        .into_iter()
+                        .flatten()
+                        .fold(0, |mask, fault| mask | fault as EventBits);
+                    ErrorSignal::clear(faults);
+                    StatusSignal::clear(
+                        StatusFlag::ErrorZoneMaster as EventBits
+                            | StatusFlag::ErrorZoneRelay0 as EventBits
+                            | StatusFlag::ErrorZoneRelay1 as EventBits
+                            | StatusFlag::ErrorZoneRelay2 as EventBits
+                            | StatusFlag::ErrorZoneRelay3 as EventBits
+                            | StatusFlag::ErrorZoneSystem as EventBits,
+                    );
+                }
+            },
         );
     }
 

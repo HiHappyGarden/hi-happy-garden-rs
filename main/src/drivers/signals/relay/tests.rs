@@ -141,8 +141,9 @@ fn test_wait() -> Result<()> {
     Ok(())
 }
 
-/// Calls got by each callback: set, set_from_isr, clear, clear_from_isr
-static CALLS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+/// Calls got by each callback: set, set_from_isr, clear, clear_from_isr,
+/// clear_all
+static CALLS: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
 
 /// Counts a call, only if it got the arguments the tests pass.
 fn count(callback: usize, relay: Option<GpioPeripheral>, fault: Option<ZoneFault>) {
@@ -151,7 +152,7 @@ fn count(callback: usize, relay: Option<GpioPeripheral>, fault: Option<ZoneFault
     }
 }
 
-fn calls() -> [u32; 4] {
+fn calls() -> [u32; 5] {
     core::array::from_fn(|i| CALLS[i].load(Ordering::SeqCst))
 }
 
@@ -163,6 +164,7 @@ fn signal_with_callbacks() -> Result<RelaySignal> {
         |relay, fault| count(1, relay, fault),
         |relay, fault| count(2, relay, fault),
         |relay, fault| count(3, relay, fault),
+        |relay, fault| if relay && fault { CALLS[4].fetch_add(1, Ordering::SeqCst); },
     );
     Ok(signal)
 }
@@ -170,9 +172,27 @@ fn signal_with_callbacks() -> Result<RelaySignal> {
 fn test_callbacks() -> Result<()> {
     let signal = signal_with_callbacks()?;
     signal.set(Some(Relay3), Some(ZoneFault::NoClose))?;
-    test_assert_eq!(calls(), [1, 0, 0, 0]);
+    test_assert_eq!(calls(), [1, 0, 0, 0, 0]);
     signal.clear(Some(Relay3), Some(ZoneFault::NoClose))?;
-    test_assert_eq!(calls(), [1, 0, 1, 0]);
+    test_assert_eq!(calls(), [1, 0, 1, 0, 0]);
+    Ok(())
+}
+
+fn test_clear_all() -> Result<()> {
+    let signal = signal_with_callbacks()?;
+    signal.set(Some(Relay1), Some(ZoneFault::Short))?;
+    signal.set(Some(RelayMaster), Some(ZoneFault::ZoneWelded))?;
+    let relays = bit(Relay1)? | bit(RelayMaster)?;
+
+    signal.clear_all(false, false)?;
+    test_assert_eq!(signal.get(), (relays, SHORT | WELDED));
+    signal.clear_all(false, true)?;
+    test_assert_eq!(signal.get(), (relays, 0));
+
+    signal.set(None, Some(ZoneFault::Short))?;
+    signal.clear_all(true, true)?;
+    test_assert_eq!(signal.get(), (0, 0));
+    test_assert_eq!(calls(), [0, 0, 0, 0, 1]);
     Ok(())
 }
 
@@ -181,14 +201,14 @@ fn test_from_isr() -> Result<()> {
     let signal = signal_with_callbacks()?;
     signal.set_from_isr(Some(Relay3), Some(ZoneFault::NoClose))?;
     test_assert_eq!(signal.get_from_isr(), (bit(Relay3)?, ZoneFault::NoClose as EventBits));
-    test_assert_eq!(calls(), [0, 1, 0, 0]);
+    test_assert_eq!(calls(), [0, 1, 0, 0, 0]);
 
     test_assert!(signal.set_from_isr(Some(LedRed), None).is_err());
     test_assert!(signal.clear_from_isr(Some(LedRed), None).is_err());
 
     signal.clear_from_isr(Some(Relay3), Some(ZoneFault::NoClose))?;
     test_assert_eq!(signal.get_from_isr(), (0, 0));
-    test_assert_eq!(calls(), [0, 1, 0, 1]);
+    test_assert_eq!(calls(), [0, 1, 0, 1, 0]);
     Ok(())
 }
 
@@ -200,6 +220,7 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_reject_non_relay,
         test_wait,
         test_callbacks,
+        test_clear_all,
     );
     #[cfg(feature = "emulator")]
     run_tests!(TAG, stats; test_from_isr);

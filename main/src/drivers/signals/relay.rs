@@ -23,7 +23,9 @@
 pub(crate) mod tests;
 
 use osal_rs::os::{EventGroup, EventGroupFn as _};
-use osal_rs::os::types::{EventBits, TickType};
+use osal_rs::os::types::EventBits;
+#[cfg(feature = "tests")]
+use osal_rs::os::types::TickType;
 use osal_rs::utils::{Error, OnceBox, Result};
 
 use crate::drivers::platform::GpioPeripheral;
@@ -61,21 +63,24 @@ impl RelaySignal {
         set: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>),
         set_from_isr: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>),
         clear: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>),
-        clear_from_isr: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>)
+        clear_from_isr: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>),
+        clear_all: fn(relay: bool, fault: bool)
     ) {
         self.set = set;
         self.set_from_isr = set_from_isr;
         self.clear = clear;
         self.clear_from_isr = clear_from_isr;
+        self.clear_all = clear_all;
     }
 
     pub (in crate::drivers) fn get(&self) -> (EventBits, EventBits) {
         (self.relay.get(), self.fault.get())
     }
  
-    // pub (in crate::drivers) fn get_from_isr(&self) -> (EventBits, EventBits) {
-    //     (self.relay.get_from_isr(), self.fault.get_from_isr())
-    // }
+    #[cfg(feature = "tests")]
+    pub (in crate::drivers) fn get_from_isr(&self) -> (EventBits, EventBits) {
+        (self.relay.get_from_isr(), self.fault.get_from_isr())
+    }
     
     pub (in crate::drivers) fn set(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<(EventBits, EventBits)> {
         let ret_zone = if let Some(relay) = relay {
@@ -130,6 +135,23 @@ impl RelaySignal {
         Ok((ret_zone, ret_fault))
     }
 
+    #[allow(dead_code)] // no caller yet but the tests
+    pub (in crate::drivers) fn clear_from_isr(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<()> {
+        if let Some(relay) = relay {
+            let index: RelayIndex = relay.try_into()?;
+
+            self.relay.clear_from_isr(index as EventBits)?;
+        }
+
+        if let Some(zone_fault) = zone_fault {
+            self.fault.clear_from_isr(zone_fault as EventBits)?;
+        }
+
+        (self.clear_from_isr)(relay, zone_fault);
+
+        Ok(())
+    }
+
     pub (in crate::drivers) fn clear_all(&self, relay: bool, zone_fault: bool) -> Result<(EventBits, EventBits)> {
 
         // Only the bits that are up: FreeRTOS reserves the top ones of an
@@ -145,9 +167,10 @@ impl RelaySignal {
 
     }
 
-    // pub (in crate::drivers) fn wait(&self, mask: EventBits, timeout_ticks: TickType) -> EventBits {
-    //     self.relay.wait(mask, false, timeout_ticks)
-    // }
+    #[cfg(feature = "tests")]
+    pub (in crate::drivers) fn wait(&self, mask: EventBits, timeout_ticks: TickType) -> EventBits {
+        self.relay.wait(mask, false, timeout_ticks)
+    }
 }
 
 
