@@ -601,23 +601,33 @@ c'è un'interferenza.
 
 | Parte | Componente standard | Note |
 |---|---|---|
-| Scatola | Hammond **1554V2GY**, policarbonato RAL 7035 | 240 × 160 × 90,5 mm (base 70,5 + coperchio 20), interno 232,26 × 148,26 × 83,5 mm; IP66, UL Type 4/4X (disegno 1554V, rev. 28.02.2020) |
-| Pannello interno | Hammond **1554VPL**, acciaio zincato 16 ga | 231,47 × 146,74 × 1,63 mm, sugli inserti M3 della scatola (201,5 × 127 mm); vi si forano i 4 fori dello shield |
-| Distanziali | 4 × esagonale M3 × 10 mm F/F | lo shield sta 10 mm sopra il pannello |
+| Scatola | Gewiss **GW44208** (serie 44 CE), pareti lisce, coperchio basso a vite, RAL 7035 | interno 240 × 190 × 90 mm, esterno 254 × 200 × 98 mm; IP56, IK08, −25…+60 °C |
+| Piastra di fondo | Gewiss **GW44616**, lamiera zincata | 230 × 170 × 1,5 mm, sulle torrette della scatola con le viti autofilettanti in dotazione; vi si forano i 4 fori dello shield (142 × 102 mm, Ø3,2) |
+| Distanziali | 4 × esagonale M3 × 10 mm F/F | lo shield sta 10 mm sopra la piastra |
 | Pulsante Btn (GP18) | ONPOW **GQ16F-10/J/S**, acciaio inox, 1NO momentaneo | foro Ø16 mm, M16×1, ghiera Ø18 mm sporgente 1,5 mm, 17,5 mm dietro il pannello, pannello fino a 6 mm; IP65, IK08 |
 | Pressacavi | M20 (valvole) e M16 (24 VAC) | nella parete inferiore, davanti a J2 e J1; fori da Ø20,5 e Ø16,5 mm da confermare sul datasheet del pressacavo |
 
+- **Costo (prezzi online di gennaio 2027, IVA inclusa dove indicata):** scatola circa 17–24 €,
+  piastra circa 5–6,50 €, in totale 22–31 €. La soluzione precedente, Hammond 1554V2GY + 1554VPL,
+  costava circa 61–68 $.
+- **Rispetto alla Hammond:** IP56 invece di IP66, e resistenza ai raggi UV «limitata» secondo la
+  scheda Gewiss. Montare la scatola all'ombra o sotto una tettoia, non in pieno sole.
+- **Taglia inferiore scartata:** nella GW44207 (190 × 140 × 70 mm, circa 11–14 €) lo shield entra
+  con soli 0,9 mm per lato tra le colonne delle viti, e gli scarichi d'angolo della piastra
+  GW44615 cadono sui fori dello shield: servirebbe una piastra su misura.
 - **Orientamento:** a parete, con i pressacavi in basso. Lo shield è ruotato di 180°, così i
-  morsetti guardano i pressacavi; tra il bordo del PCB e la parete restano 25 mm per i fili.
-- **Quote di controllo:** reofori a 8 mm dal pannello; 48 mm liberi tra il componente più alto
-  (la Pico sugli zoccoli, 17,9 mm) e il coperchio, per la futura scheda del pannello fissata al
-  coperchio; il fondo del pulsante resta 33 mm sopra lo shield.
-- **Semplificazioni:** la scatola è modellata dalle quote esterne e interne del disegno, senza
-  nervature, guide per schede, alette DIN e sede della guarnizione. Valori non riportati sul
-  disegno, segnati ASSUMED nello script: spessore del fondo (4 mm) e del coperchio (3 mm),
-  altezza delle torrette M3 (6 mm, letta dalla sezione A-A), diametro delle torrette, raggio
-  degli spigoli, spessore del dado del pulsante. Per la verifica finale sostituire la scatola
-  con lo STEP ufficiale Hammond.
+  morsetti guardano i pressacavi; tra il bordo del PCB e la parete restano 55 mm per i fili.
+- **Quote di controllo:** reofori a 8 mm dalla piastra; 51 mm liberi tra il componente più alto
+  (la Pico sugli zoccoli) e il coperchio, per la futura scheda del pannello fissata al coperchio;
+  il fondo del pulsante resta 36 mm sopra lo shield.
+- **Fissaggio a parete:** 4 punti a 194 × 140 mm negli angoli, fuori dalla piastra. Dopo il
+  montaggio chiudere i fori con gli accessori Gewiss GW44621/GW44622.
+- **Modello:** la scatola esportata è semplificata, con le quote misurate sullo STEP ufficiale
+  (`gw44_lc_240-190-90.stp`, dalla pagina prodotto GW44208 di gewiss.com). Quel file non è nel
+  repository; con `--box-step` il controllo delle interferenze e i render usano la geometria
+  ufficiale. Il controllo così eseguito non trova interferenze.
+- **Da verificare sul pezzo:** i fori di fissaggio già presenti nella piastra, che la scheda non
+  quota e che non sono nel modello.
 - **Da fare:** fori per display, encoder e LED RGB nel coperchio, insieme alla scheda del
   pannello (§5.7); valvola di sfiato anticondensa, utile per una scatola stagna all'esterno.
 
@@ -669,6 +679,5 @@ campo `MPN` dei simboli (tabella `MPN` in `gen_schematic.py`).
 - Scelta dei componenti reali del buck (C7/C8 con derating verificato) e verifica sul banco della stabilità (§4.1).
 - Scelta finale dei componenti: taglia del trasformatore, valori finali delle soglie.
 - Progetto della scheda del pannello (connettore 2×6 del §5.7).
-- Contenitore: verifica del modello (§9.1) con lo STEP ufficiale Hammond; scelta dei
-  pressacavi; fori del pannello frontale.
+- Contenitore (§9.1): scelta dei pressacavi; fori del pannello frontale.
 - Verifica del bilancio del 5 V con una misura reale della Pico 2 W con WiFi attivo.

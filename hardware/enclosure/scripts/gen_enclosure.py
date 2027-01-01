@@ -6,29 +6,35 @@
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation; either version 2 of the License, or
 # any later version.
-"""Generates the 3D model of the controller enclosure, built from standard parts.
+"""Generates the 3D model of the controller enclosure, built from low-cost standard parts.
 
 Parts:
-  - Hammond 1554V2GY: polycarbonate box, 240 x 160 x 90.5 mm, IP66, UL Type 4/4X
-    (drawing "1554V" REV 28.02.2020).
-  - Hammond 1554VPL: 16 ga galvanised steel inner panel, 231.47 x 146.74 x 1.63 mm, fixed
-    on the box's M3 brass inserts (201.5 x 127 mm).
+  - Gewiss GW44208 (series 44 CE): wall-mounted junction box with smooth walls and a low
+    screwed lid, 240 x 190 x 90 mm inside, 254 x 200 x 98 mm outside, IP56, IK08.
+  - Gewiss GW44616: 1.5 mm galvanised steel back plate for the 240x190 boxes, 230 x 170 mm,
+    fixed on the bosses of the box with the self-tapping screws supplied with it.
   - Four M3 x 10 mm female/female hex spacers holding the shield (holes 142 x 102 mm)
-    on the inner panel. The shield needs no change.
+    on the back plate. The shield needs no change.
   - ONPOW GQ16F-10/J/S: 16 mm stainless steel momentary pushbutton (1NO, IP65, IK08,
     M16x1, cutout 16 mm, panel up to 6 mm) in the lid: front-panel Btn (GP18).
   - Cable gland holes in the bottom wall: M20 for the valve cable, M16 for 24 VAC.
 
-The box is modelled from the outside and inside dimensions on the drawing; ribs, card
-guides, DIN tabs and the gasket groove are left out. Where the drawing gives no value
-(floor/lid thickness split, boss diameter, corner radius) the value is marked ASSUMED.
-For the final check replace the box with the STEP model Hammond publishes.
+The smaller GW44207 (190 x 140 x 70) does not work: the corner reliefs of its back plate
+fall on the shield holes and only 0.9 mm is left between the PCB and the lid screw columns.
 
-Axes: X along the 240 mm side, Y along the 160 mm side, Z up from the bottom of the
-box (the lid is on top). Mounted on a wall, -Y points down: the glands face the ground
-and the shield is turned 180 degrees so that its terminals face the glands.
+The box is a simplified model (no draft, ribs, gasket groove or lid hinges) with the
+dimensions measured on the STEP file Gewiss publishes on the GW44208 product page
+(gw44_lc_240-190-90.stp). That file is not in the repository: pass it with --box-step to
+run the interference check and the renders on the real geometry. The exported STEP files
+always hold the simplified box.
 
-Usage: gen_enclosure.py [--shield-step PATH] [--out-dir DIR] [--no-render] [--with-shield-step]
+Axes: X along the 240 mm side, Y along the 190 mm side, Z up from the outside of the floor
+(the lid is on top; the feet under the floor go down to -2). Mounted on a wall, -Y points
+down: the glands face the ground and the shield is turned 180 degrees so that its
+terminals face the glands.
+
+Usage: gen_enclosure.py [--box-step PATH] [--shield-step PATH] [--out-dir DIR]
+                        [--no-render] [--with-shield-step]
 Needs CadQuery (pip install cadquery); rendering also needs vtk, which CadQuery pulls in.
 """
 
@@ -43,31 +49,44 @@ DEFAULT_SHIELD_STEP = os.path.normpath(
     os.path.join(HERE, "..", "..", "shield", "3d", "hhg-shield.step"))
 DEFAULT_OUT_DIR = os.path.normpath(os.path.join(HERE, "..", "3d"))
 
-# --- Hammond 1554V2GY (drawing 1554V) -------------------------------------------------
-BOX_L, BOX_W = 240.0, 160.0
-BASE_H = 70.5               # outside height of the base
-LID_H = 20.0                # outside height of the lid
-IN_L, IN_W = 232.26, 148.26
-IN_H = 83.5                 # inside height, base + lid
-FLOOR_T = 4.0               # ASSUMED split: 4.00 and 3.00 on section B-B, 4 + 3 = 90.5 - 83.5
-LID_T = 3.0
-CORNER_R = 3.0              # ASSUMED outside vertical corner radius
-COVER_SCREW_X, COVER_SCREW_Y = 227.0, 147.0   # M4 inserts, outside the gasket
-COVER_COL_D = 10.0          # ASSUMED column diameter around the M4 insert
-PANEL_BOSS_X, PANEL_BOSS_Y = 201.5, 127.0     # M3 brass inserts for panel / PCB
-PANEL_BOSS_H = 6.0          # 6.00 on section A-A, read as boss height above the floor
-PANEL_BOSS_D = 8.0          # ASSUMED
+# --- Gewiss GW44208 (measured on the official STEP, mid-height values where there is draft) ---
+BOX_L, BOX_W = 250.0, 196.0           # base outside
+BOX_R = 12.7                          # outside vertical corner radius
+BASE_H = 70.0                         # top rim of the base
+FLOOR_T = 2.4
+IN_L, IN_W = 244.4, 190.4             # base inside
+COL_X, COL_Y = 102.9, 75.9            # inner faces of the lid screw columns
+COL_R = 9.4
+SCREW_X, SCREW_Y = 224.6, 170.6       # lid screws
+FOOT_H = 2.0
+FOOT_D = 6.9
+BOSS_POS = [(sx * x, sy * y) for x, y in ((30.0, 78.5), (50.0, 78.5), (108.5, 27.5))
+            for sx in (-1, 1) for sy in (-1, 1)]   # back plate screw bosses
+BOSS_TOP = 13.2
+BOSS_D = 6.0
+BOSS_PILOT_D = 2.6
+WALL_X, WALL_Y = 194.0, 140.0         # wall fixing points (datasheet)
+WALL_POST_D, WALL_POST_TOP = 18.8, 8.9
+LID_TOP = 96.0
+LID_T = 2.5
+LID_SKIRT_L, LID_SKIRT_W = 254.2, 200.2
+LID_SKIRT_Z0, LID_SKIRT_Z1 = 68.0, 75.0
+LID_L, LID_W = 244.2, 190.0           # lid outside above the skirt
+LID_IN_L, LID_IN_W = 239.2, 185.0
+LID_COL_X, LID_COL_Y = 100.3, 73.3
+STEP_Z0 = 187.96                      # floor height in the coordinates of the Gewiss STEP
 
-# --- Hammond 1554VPL inner panel (drawing "1554U PANEL", same outline as on 1554V) ----
-PANEL_L, PANEL_W, PANEL_T = 231.47, 146.74, 1.63
-PANEL_NOTCH_R = 9.53        # corner reliefs around the cover screw columns
-PANEL_HOLE_D = 4.0          # ASSUMED, diameter not on the drawing
+# --- Gewiss GW44616 back plate (datasheet) --------------------------------------------
+# It comes with its fixing holes, but the datasheet does not dimension them: not modelled.
+PLATE_L, PLATE_W, PLATE_T = 230.0, 170.0, 1.5
+PLATE_NOTCH = 28.0                    # corner reliefs around the lid screw columns
+PLATE_NOTCH_R = 10.0                  # ASSUMED, read on the datasheet picture
 
 # --- Shield ---------------------------------------------------------------------------
 PCB_L, PCB_W, PCB_T = 150.0, 110.0, 1.6
 PCB_HOLE_X, PCB_HOLE_Y = 142.0, 102.0
 SHIELD_STEP_CENTRE = (125.0, -105.0)   # board centre in the KiCad STEP coordinates
-PCB_Y = 6.0                 # board centre in Y: about 25 mm free below for the wires
+PCB_Y = 15.0                # board centre in Y: 55 mm free below for the wires
 SPACER_H = 10.0             # M3 x 10 F/F hex spacer
 SPACER_AF = 5.5             # across flats of a standard M3 spacer
 
@@ -91,31 +110,36 @@ GLANDS = [
 ]
 GLAND_Z = 40.0
 
-PANEL_Z = FLOOR_T + PANEL_BOSS_H
-PCB_Z = PANEL_Z + PANEL_T + SPACER_H
-LID_INNER_Z = FLOOR_T + IN_H
+PLATE_Z = BOSS_TOP
+PCB_Z = PLATE_Z + PLATE_T + SPACER_H
+LID_INNER_Z = LID_TOP - LID_T
 
 
 def corner_points(dx, dy, cx=0.0, cy=0.0):
     return [(cx + sx * dx / 2, cy + sy * dy / 2) for sx in (-1, 1) for sy in (-1, 1)]
 
 
-def make_base():
-    body = (cq.Workplane("XY").rect(BOX_L, BOX_W).extrude(BASE_H)
-            .edges("|Z").fillet(CORNER_R))
-    cavity = (cq.Workplane("XY").workplane(offset=FLOOR_T)
-              .rect(IN_L, IN_W).extrude(BASE_H))
-    base = body.cut(cavity)
-    cols = (cq.Workplane("XY").pushPoints(corner_points(COVER_SCREW_X, COVER_SCREW_Y))
-            .circle(COVER_COL_D / 2).extrude(BASE_H)
-            .faces(">Z").workplane()
-            .pushPoints(corner_points(COVER_SCREW_X, COVER_SCREW_Y)).hole(4.0, 15.0))
-    bosses = (cq.Workplane("XY").workplane(offset=FLOOR_T)
-              .pushPoints(corner_points(PANEL_BOSS_X, PANEL_BOSS_Y))
-              .circle(PANEL_BOSS_D / 2).extrude(PANEL_BOSS_H)
-              .faces(">Z").workplane()
-              .pushPoints(corner_points(PANEL_BOSS_X, PANEL_BOSS_Y)).hole(2.5, 6.0))
-    base = base.union(cols).union(bosses)
+def notched_prism(length, width, notch_x, notch_y, radius, z, height):
+    """Rectangle with a relief in each corner, rounded on its inner edge.
+
+    notch_x and notch_y are the distances of the relief faces from the centre.
+    """
+    nx, ny = length / 2 - notch_x, width / 2 - notch_y
+    body = cq.Workplane("XY").workplane(offset=z).rect(length, width).extrude(height)
+    # Each relief is drawn larger than needed towards the outside, so only the inner
+    # edge ends up rounded.
+    big = 2 * radius + 1
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            relief = (cq.Workplane("XY").workplane(offset=z)
+                      .center(sx * (notch_x + (nx + big) / 2), sy * (notch_y + (ny + big) / 2))
+                      .rect(nx + big, ny + big).extrude(height).edges("|Z").fillet(radius))
+            body = body.cut(relief)
+    return body
+
+
+def drill_base(base):
+    """Cable gland holes in the -Y wall."""
     for _, x, d in GLANDS:
         hole = (cq.Workplane("XZ", origin=(0, -BOX_W / 2 + 10, 0))
                 .center(x, GLAND_Z).circle(d / 2).extrude(20))
@@ -123,39 +147,70 @@ def make_base():
     return base
 
 
+def drill_lid(lid):
+    """Pushbutton cutout."""
+    return lid.cut(cq.Workplane("XY").workplane(offset=LID_INNER_Z - 5)
+                   .center(*BTN_POS).circle(BTN_CUTOUT_D / 2).extrude(LID_T + 10))
+
+
+def make_base():
+    body = (cq.Workplane("XY").rect(BOX_L, BOX_W).extrude(BASE_H)
+            .edges("|Z").fillet(BOX_R))
+    base = body.cut(notched_prism(IN_L, IN_W, COL_X, COL_Y, COL_R, FLOOR_T, BASE_H))
+    base = base.cut(cq.Workplane("XY").workplane(offset=BASE_H - 20)
+                    .pushPoints(corner_points(SCREW_X, SCREW_Y)).circle(2.0).extrude(20))
+    posts = (cq.Workplane("XY").pushPoints(corner_points(WALL_X, WALL_Y))
+             .circle(WALL_POST_D / 2).circle(WALL_POST_D / 2 - 1.5).extrude(WALL_POST_TOP))
+    bosses = (cq.Workplane("XY").pushPoints(BOSS_POS).circle(BOSS_D / 2).extrude(BOSS_TOP))
+    pilots = (cq.Workplane("XY").workplane(offset=FLOOR_T).pushPoints(BOSS_POS)
+              .circle(BOSS_PILOT_D / 2).extrude(BOSS_TOP))
+    feet = (cq.Workplane("XY").workplane(offset=-FOOT_H)
+            .pushPoints([(x, y) for x in (-30.0, 30.0) for y in (-89.0, 89.0)]
+                        + [(x, y) for x in (-116.0, 116.0) for y in (-27.5, 27.5)])
+            .circle(FOOT_D / 2).extrude(FOOT_H))
+    return drill_base(base.union(posts).union(bosses).cut(pilots).union(feet))
+
+
 def make_lid():
-    body = (cq.Workplane("XY").workplane(offset=BASE_H)
-            .rect(BOX_L, BOX_W).extrude(LID_H).edges("|Z").fillet(CORNER_R))
-    cavity = (cq.Workplane("XY").workplane(offset=BASE_H)
-              .rect(IN_L, IN_W).extrude(LID_H - LID_T))
-    lid = body.cut(cavity)
-    cols = (cq.Workplane("XY").workplane(offset=BASE_H)
-            .pushPoints(corner_points(COVER_SCREW_X, COVER_SCREW_Y))
-            .circle(COVER_COL_D / 2).extrude(LID_H))
-    screw_holes = (cq.Workplane("XY").workplane(offset=BASE_H)
-                   .pushPoints(corner_points(COVER_SCREW_X, COVER_SCREW_Y))
-                   .circle(2.25).extrude(LID_H))
-    cutout = (cq.Workplane("XY").workplane(offset=BASE_H)
-              .center(*BTN_POS).circle(BTN_CUTOUT_D / 2).extrude(LID_H))
-    return lid.union(cols).cut(screw_holes).cut(cutout)
+    skirt = (cq.Workplane("XY").workplane(offset=LID_SKIRT_Z0)
+             .rect(LID_SKIRT_L, LID_SKIRT_W).extrude(LID_SKIRT_Z1 - LID_SKIRT_Z0)
+             .edges("|Z").fillet(BOX_R + 2)
+             .cut(cq.Workplane("XY").workplane(offset=LID_SKIRT_Z0)
+                  .rect(BOX_L + 0.4, BOX_W + 0.4).extrude(BASE_H - LID_SKIRT_Z0)
+                  .edges("|Z").fillet(BOX_R)))
+    top = (cq.Workplane("XY").workplane(offset=BASE_H).rect(LID_L, LID_W)
+           .extrude(LID_TOP - BASE_H).edges("|Z").fillet(BOX_R).faces(">Z").edges().fillet(1.0))
+    lid = skirt.union(top).cut(
+        notched_prism(LID_IN_L, LID_IN_W, LID_COL_X, LID_COL_Y, COL_R,
+                      BASE_H, LID_INNER_Z - BASE_H))
+    heads = (cq.Workplane("XY").workplane(offset=LID_TOP - 3)
+             .pushPoints(corner_points(SCREW_X, SCREW_Y)).circle(5.0).circle(4.0).extrude(3))
+    return drill_lid(lid.cut(heads))
 
 
-def make_panel():
-    panel = (cq.Workplane("XY").workplane(offset=PANEL_Z)
-             .rect(PANEL_L, PANEL_W).extrude(PANEL_T))
-    notches = (cq.Workplane("XY").workplane(offset=PANEL_Z)
-               .pushPoints(corner_points(PANEL_L, PANEL_W))
-               .circle(PANEL_NOTCH_R).extrude(PANEL_T))
-    holes = (cq.Workplane("XY").workplane(offset=PANEL_Z)
-             .pushPoints(corner_points(PANEL_BOSS_X, PANEL_BOSS_Y))
-             .circle(PANEL_HOLE_D / 2).extrude(PANEL_T)
-             .pushPoints(corner_points(PCB_HOLE_X, PCB_HOLE_Y, 0, PCB_Y))
-             .circle(3.2 / 2).extrude(PANEL_T))
-    return panel.cut(notches).cut(holes)
+def load_box(path):
+    """Official Gewiss STEP in the coordinates of this model, holes drilled: (base, lid)."""
+    # The long side of the Gewiss file is along Y.
+    solids = (cq.importers.importStep(path).rotate((0, 0, 0), (0, 0, 1), 90)
+              .translate((0, 0, -STEP_Z0)).solids().vals())
+    solids.sort(key=lambda s: s.BoundingBox().zmin)
+    box = solids[0].BoundingBox()
+    if (len(solids) != 2 or abs(box.xlen - BOX_L) > 0.5 or abs(box.ylen - BOX_W) > 0.5
+            or abs(box.zmin + FOOT_H) > 0.1):
+        sys.exit(f"error: {path} does not look like the Gewiss GW44208 STEP")
+    return (drill_base(cq.Workplane(obj=solids[0])), drill_lid(cq.Workplane(obj=solids[1])))
+
+
+def make_plate():
+    plate = notched_prism(PLATE_L, PLATE_W, PLATE_L / 2 - PLATE_NOTCH,
+                          PLATE_W / 2 - PLATE_NOTCH, PLATE_NOTCH_R, PLATE_Z, PLATE_T)
+    return plate.cut(cq.Workplane("XY").workplane(offset=PLATE_Z)
+                     .pushPoints(corner_points(PCB_HOLE_X, PCB_HOLE_Y, 0, PCB_Y))
+                     .circle(3.2 / 2).extrude(PLATE_T))
 
 
 def make_spacers():
-    return (cq.Workplane("XY").workplane(offset=PANEL_Z + PANEL_T)
+    return (cq.Workplane("XY").workplane(offset=PLATE_Z + PLATE_T)
             .pushPoints(corner_points(PCB_HOLE_X, PCB_HOLE_Y, 0, PCB_Y))
             .polygon(6, SPACER_AF / 0.8660254).extrude(SPACER_H)
             .faces(">Z").workplane()
@@ -165,7 +220,7 @@ def make_spacers():
 
 def make_button():
     """Pushbutton seated on the lid, in assembly coordinates."""
-    top = BASE_H + LID_H
+    top = LID_TOP
     x, y = BTN_POS
     bezel = (cq.Workplane("XY").workplane(offset=top).center(x, y)
              .circle(BTN_BEZEL_D / 2).extrude(BTN_BEZEL_H)
@@ -190,35 +245,50 @@ def load_shield(path):
             .translate((0, PCB_Y, PCB_Z)))
 
 
-def check_fit(shield):
-    """Prints the clearances and returns False when one is negative."""
+def overlap(a, b):
+    """Common volume of two shapes, in mm3."""
+    return a.val().intersect(b.val()).Volume()
+
+
+def check_fit(shield, base, lid, plate, spacers, button):
+    """Prints the clearances and returns False when something interferes."""
     ok = True
-    bb = shield.val().BoundingBox() if shield is not None else None
-    lines = [
-        f"inner panel at z={PANEL_Z:.2f}, PCB bottom at z={PCB_Z:.2f}, "
-        f"lid inner face at z={LID_INNER_Z:.2f}",
-        f"PCB in Y: {PCB_Y - PCB_W / 2:.1f} .. {PCB_Y + PCB_W / 2:.1f} "
-        f"(cavity +-{IN_W / 2:.2f}, panel +-{PANEL_W / 2:.2f})",
-        f"free space for the wires between PCB edge and bottom wall: "
-        f"{PCB_Y - PCB_W / 2 + IN_W / 2:.1f} mm",
-    ]
-    if PCB_W / 2 + abs(PCB_Y) > PANEL_W / 2:
-        lines.append("ERROR: shield goes past the inner panel")
+    pcb_low, pcb_high = PCB_Y - PCB_W / 2, PCB_Y + PCB_W / 2
+    print(f"back plate at z={PLATE_Z:.2f}, PCB bottom at z={PCB_Z:.2f}, "
+          f"lid inner face at z={LID_INNER_Z:.2f}")
+    print(f"PCB in Y: {pcb_low:.1f} .. {pcb_high:.1f} "
+          f"(inside +-{IN_W / 2:.2f}, plate +-{PLATE_W / 2:.2f})")
+    print(f"free space for the wires between PCB edge and bottom wall: "
+          f"{pcb_low + IN_W / 2:.1f} mm")
+    if max(abs(pcb_low), abs(pcb_high)) > PLATE_W / 2:
+        print("ERROR: shield goes past the back plate")
         ok = False
-    btn_bottom = BASE_H + LID_H - BTN_DEPTH
-    if bb is not None:
-        lines.append(f"shield bounding box z: {bb.zmin:.2f} .. {bb.zmax:.2f}")
-        lines.append(f"shield bottom leads over the panel: {bb.zmin - PANEL_Z - PANEL_T:.2f} mm")
-        lines.append(f"free height above the shield: {LID_INNER_Z - bb.zmax:.2f} mm")
-        lines.append(f"pushbutton bottom z={btn_bottom:.2f}, "
-                     f"{btn_bottom - bb.zmax:.2f} mm above the tallest shield part")
-        if bb.zmin < PANEL_Z + PANEL_T or btn_bottom < bb.zmax:
-            lines.append("ERROR: interference")
-            ok = False
     if LID_T > BTN_PANEL_MAX:
-        lines.append("ERROR: lid thicker than the pushbutton panel range")
+        print("ERROR: lid thicker than the pushbutton panel range")
         ok = False
-    print("\n".join(lines))
+
+    pairs = [("plate / base", plate, base), ("spacers / base", spacers, base),
+             ("pushbutton / lid", button, lid)]
+    if shield is not None:
+        bb = shield.val().BoundingBox()
+        btn_bottom = LID_TOP - BTN_DEPTH
+        print(f"shield bounding box z: {bb.zmin:.2f} .. {bb.zmax:.2f}")
+        print(f"shield bottom leads over the plate: {bb.zmin - PLATE_Z - PLATE_T:.2f} mm")
+        print(f"free height above the shield: {LID_INNER_Z - bb.zmax:.2f} mm")
+        print(f"pushbutton bottom z={btn_bottom:.2f}, "
+              f"{btn_bottom - bb.zmax:.2f} mm above the tallest shield part")
+        if bb.zmin < PLATE_Z + PLATE_T or btn_bottom < bb.zmax:
+            print("ERROR: shield interferes with the plate or the pushbutton")
+            ok = False
+        hull = (cq.Workplane("XY").box(bb.xlen, bb.ylen, bb.zlen)
+                .translate(bb.center.toTuple()))
+        pairs += [("shield envelope / base", hull, base), ("shield envelope / lid", hull, lid)]
+    for name, a, b in pairs:
+        volume = overlap(a, b)
+        # The bosses on the official STEP end a few hundredths above BOSS_TOP.
+        bad = volume > 2.0
+        print(f"{name}: common volume {volume:.2f} mm3{'  ERROR' if bad else ''}")
+        ok = ok and not bad
     return ok
 
 
@@ -251,6 +321,7 @@ def render(assy, path, view, up):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--box-step", help="official Gewiss STEP, for the check and the renders")
     ap.add_argument("--shield-step", default=DEFAULT_SHIELD_STEP)
     ap.add_argument("--out-dir", default=DEFAULT_OUT_DIR)
     ap.add_argument("--no-render", action="store_true")
@@ -261,18 +332,20 @@ def main():
     shield = load_shield(args.shield_step) if os.path.exists(args.shield_step) else None
     if shield is None:
         print(f"warning: {args.shield_step} not found, shield left out", file=sys.stderr)
-    ok = check_fit(shield)
-
-    grey = cq.Color(0.80, 0.80, 0.78)
+    base, lid, plate, spacers = make_base(), make_lid(), make_plate(), make_spacers()
     btn, actuator = make_button()
-    parts = {
-        "base_1554V2GY": (make_base(), grey),
-        "lid_1554V2GY": (make_lid(), cq.Color(0.80, 0.80, 0.78, 0.45)),
-        "panel_1554VPL": (make_panel(), cq.Color(0.70, 0.72, 0.74)),
-        "spacers_M3x10": (make_spacers(), cq.Color(0.85, 0.75, 0.40)),
+    real_base, real_lid = load_box(args.box_step) if args.box_step else (base, lid)
+    print("box used for the check:", "official STEP" if args.box_step else "simplified model")
+    ok = check_fit(shield, real_base, real_lid, plate, spacers, btn)
+
+    grey, clear = cq.Color(0.80, 0.80, 0.78), cq.Color(0.80, 0.80, 0.78, 0.35)
+    inner = {
+        "plate_GW44616": (plate, cq.Color(0.70, 0.72, 0.74)),
+        "spacers_M3x10": (spacers, cq.Color(0.85, 0.75, 0.40)),
         "button_GQ16F-10-J-S": (btn, cq.Color(0.75, 0.75, 0.77)),
         "button_actuator": (actuator, cq.Color(0.60, 0.60, 0.62)),
     }
+    parts = {"base_GW44208": (base, grey), "lid_GW44208": (lid, clear), **inner}
     os.makedirs(args.out_dir, exist_ok=True)
     assy = cq.Assembly(name="hhg-enclosure")
     for name, (shape, colour) in parts.items():
@@ -281,16 +354,22 @@ def main():
     step = os.path.join(args.out_dir, "hhg-enclosure.step")
     assy.export(step)
     print(f"written {step}")
-    if shield is not None:
-        # The shield STEP is ~20 MB and the merged file about three times that: it is
-        # used for the renders and written only on request.
-        assy.add(shield, name="hhg-shield", color=cq.Color(0.10, 0.45, 0.20))
-        if args.with_shield_step:
-            step = os.path.join(args.out_dir, "hhg-enclosure-with-shield.step")
-            assy.export(step)
-            print(f"written {step}")
+    shield_colour = cq.Color(0.10, 0.45, 0.20)
+    if shield is not None and args.with_shield_step:
+        # The shield STEP is ~20 MB and the merged file about three times that.
+        full = cq.Assembly(name="hhg-enclosure-with-shield")
+        full.add(assy).add(shield, name="hhg-shield", color=shield_colour)
+        step = os.path.join(args.out_dir, "hhg-enclosure-with-shield.step")
+        full.export(step)
+        print(f"written {step}")
 
     if not args.no_render:
+        scene = cq.Assembly(name="render")
+        scene.add(real_base, color=grey).add(real_lid, color=clear)
+        for shape, colour in inner.values():
+            scene.add(shape, color=colour)
+        if shield is not None:
+            scene.add(shield, color=shield_colour)
         views = {
             "iso": ((420, -520, 420), (0, 0, 1)),
             "top": ((0, 0, 900), (0, 1, 0)),        # the lid, as seen on the wall
@@ -298,7 +377,7 @@ def main():
         }
         for name, (view, up) in views.items():
             path = os.path.join(args.out_dir, f"hhg-enclosure-{name}.png")
-            render(assy, path, view, up)
+            render(scene, path, view, up)
             print(f"written {path}")
     return 0 if ok else 1
 
