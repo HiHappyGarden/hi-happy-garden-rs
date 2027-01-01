@@ -38,6 +38,8 @@ use crate::traits::signal::AtomicEventBits;
 static mut RELAY_SIGNAL: OnceBox<RelaySignal> = OnceBox::new();
 
 pub(crate) struct RelaySignal {
+    /// The relays closed, as far as `Relays` commanded them: a bit of
+    /// [`RelayIndex`] each, the master included
     relay: EventGroup,
     /// Masks of [`ZoneFault`]: one for each zone, `Relay0..3`, then the
     /// faults with no zone to blame ([`RelaySignal::NO_ZONE`]). Atomics, not
@@ -128,7 +130,7 @@ impl RelaySignal {
         }
     }
 
-    /// The relay bits and every fault raised.
+    /// The bits of the closed relays and every fault raised.
     pub (in crate::drivers) fn get(&self) -> (EventBits, EventBits) {
         (self.relay.get(), self.all_faults())
     }
@@ -138,19 +140,20 @@ impl RelaySignal {
         (self.relay.get_from_isr(), self.all_faults())
     }
     
+    /// Without a fault marks `relay` closed. With one only latches it, on
+    /// `relay` if it is a zone: the relay bits are left alone. Returns the
+    /// relay bits and the faults after the call.
     pub (in crate::drivers) fn set(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<(EventBits, EventBits)> {
-        let ret_zone = if let Some(relay) = relay {
+        let index: Option<RelayIndex> = relay.map(TryInto::try_into).transpose()?;
 
-            let index: RelayIndex = relay.try_into()?;
-
-            self.relay.set(index as EventBits)
-        } else {
-            self.relay.get()
+        let ret_zone = match (index, zone_fault) {
+            (Some(index), None) => self.relay.set(index as EventBits),
+            (_, Some(fault)) => {
+                self.add_fault(relay, fault);
+                self.relay.get()
+            }
+            (None, None) => self.relay.get(),
         };
-
-        if let Some(fault) = zone_fault {
-            self.add_fault(relay, fault);
-        }
 
         let ret_fault = self.all_faults();
 
@@ -159,16 +162,15 @@ impl RelaySignal {
         Ok((ret_zone, ret_fault))
     }
     
+    /// As [`RelaySignal::set`], in interrupt context. The relay bit is up
+    /// only once the timer task has run, the fault at once.
     pub (in crate::drivers) fn set_from_isr(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<()> {
         let index: Option<RelayIndex> = relay.map(TryInto::try_into).transpose()?;
 
-        // The fault first: it is latched even if the relay bit is refused
-        if let Some(zone_fault) = zone_fault {
-            self.add_fault(relay, zone_fault);
-        }
-
-        if let Some(index) = index {
-            self.relay.set_from_isr(index as EventBits)?;
+        match (index, zone_fault) {
+            (Some(index), None) => self.relay.set_from_isr(index as EventBits)?,
+            (_, Some(fault)) => self.add_fault(relay, fault),
+            (None, None) => {}
         }
 
         (self.set_from_isr)(relay, zone_fault);
@@ -176,39 +178,38 @@ impl RelaySignal {
         Ok(())
     }
     
-    /// Clears the bit of `relay` and drops `zone_fault` from it, from every
-    /// zone without a relay. Another zone with the same fault keeps it.
-    /// Without a fault, those of the relay are kept. Returns the relay bits
-    /// and the faults from before the call, as an event group does.
+    /// Without a fault marks `relay` open, its faults are kept. With one only
+    /// drops it, from `relay` or from every zone without a relay: another
+    /// zone with the same fault keeps it, the relay bits are left alone.
+    /// Returns the relay bits and the faults from before the call, as an
+    /// event group does.
     pub (in crate::drivers) fn clear(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<(EventBits, EventBits)> {
-        let ret_zone = if let Some(relay) = relay {
-            let index: RelayIndex = relay.try_into()?;
-
-            self.relay.clear(index as EventBits)
-        } else {
-            self.relay.get()
-        };
+        let index: Option<RelayIndex> = relay.map(TryInto::try_into).transpose()?;
 
         let ret_fault = self.all_faults();
-        if let Some(zone_fault) = zone_fault {
-            self.remove_fault(relay, zone_fault);
-        }
+        let ret_zone = match (index, zone_fault) {
+            (Some(index), None) => self.relay.clear(index as EventBits),
+            (_, Some(fault)) => {
+                self.remove_fault(relay, fault);
+                self.relay.get()
+            }
+            (None, None) => self.relay.get(),
+        };
 
         (self.clear)(relay, zone_fault);
 
         Ok((ret_zone, ret_fault))
     }
 
-    #[allow(dead_code)] // no caller yet but the tests
+    /// As [`RelaySignal::clear`], in interrupt context. The relay bit is down
+    /// only once the timer task has run, the fault at once.
     pub (in crate::drivers) fn clear_from_isr(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<()> {
-        if let Some(relay) = relay {
-            let index: RelayIndex = relay.try_into()?;
+        let index: Option<RelayIndex> = relay.map(TryInto::try_into).transpose()?;
 
-            self.relay.clear_from_isr(index as EventBits)?;
-        }
-
-        if let Some(zone_fault) = zone_fault {
-            self.remove_fault(relay, zone_fault);
+        match (index, zone_fault) {
+            (Some(index), None) => self.relay.clear_from_isr(index as EventBits)?,
+            (_, Some(fault)) => self.remove_fault(relay, fault),
+            (None, None) => {}
         }
 
         (self.clear_from_isr)(relay, zone_fault);

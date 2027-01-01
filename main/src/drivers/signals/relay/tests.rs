@@ -97,14 +97,19 @@ fn test_set_clear_fault() -> Result<()> {
     let signal = RelaySignal::new()?;
     signal.set(Some(Relay1), Some(ZoneFault::Short))?;
     signal.set(None, Some(ZoneFault::ZoneWelded))?;
-    test_assert_eq!(signal.get(), (bit(Relay1)?, SHORT | WELDED));
+    // A fault does not close its relay
+    test_assert_eq!(signal.get(), (0, SHORT | WELDED));
 
     // A relay that opens does not reset its fault
+    signal.set(Some(Relay1), None)?;
+    test_assert_eq!(signal.get(), (bit(Relay1)?, SHORT | WELDED));
     signal.clear(Some(Relay1), None)?;
     test_assert_eq!(signal.get(), (0, SHORT | WELDED));
 
     // One fault at a time, the relay bits are left alone
     signal.set(Some(Relay2), None)?;
+    signal.clear(Some(Relay2), Some(ZoneFault::NoClose))?;
+    test_assert_eq!(signal.get(), (bit(Relay2)?, SHORT | WELDED));
     signal.clear(None, Some(ZoneFault::Short))?;
     test_assert_eq!(signal.get(), (bit(Relay2)?, WELDED));
 
@@ -241,6 +246,8 @@ fn test_clear_all() -> Result<()> {
     let signal = signal_with_callbacks()?;
     signal.set(Some(Relay1), Some(ZoneFault::Short))?;
     signal.set(Some(RelayMaster), Some(ZoneFault::ZoneWelded))?;
+    signal.set(Some(Relay1), None)?;
+    signal.set(Some(RelayMaster), None)?;
     let relays = bit(Relay1)? | bit(RelayMaster)?;
 
     signal.clear_all(false, false)?;
@@ -259,8 +266,14 @@ fn test_clear_all() -> Result<()> {
 fn test_from_isr() -> Result<()> {
     let signal = signal_with_callbacks()?;
     signal.set_from_isr(Some(Relay3), Some(ZoneFault::NoClose))?;
-    test_assert_eq!(signal.get_from_isr(), (bit(Relay3)?, ZoneFault::NoClose as EventBits));
+    test_assert_eq!(signal.get_from_isr(), (0, ZoneFault::NoClose as EventBits));
     test_assert_eq!(calls(), [0, 1, 0, 0, 0]);
+
+    // Closed and opened: its fault stays
+    signal.set_from_isr(Some(Relay3), None)?;
+    test_assert_eq!(signal.get_from_isr(), (bit(Relay3)?, ZoneFault::NoClose as EventBits));
+    signal.clear_from_isr(Some(Relay3), None)?;
+    test_assert_eq!(signal.get_from_isr(), (0, ZoneFault::NoClose as EventBits));
 
     test_assert!(signal.set_from_isr(Some(LedRed), None).is_err());
     test_assert!(signal.clear_from_isr(Some(LedRed), None).is_err());

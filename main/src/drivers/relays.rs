@@ -92,6 +92,10 @@ static FEEDBACK_ENABLED: AtomicBool = AtomicBool::new(true);
 /// `OcFault` falling edge, in interrupt context: no mutex, no log. K5 is
 /// opened here at once, the comparator alone cuts nothing off (§5.4).
 extern "C" fn oc_fault_callback() {
+    // Without the feedback logic the pin means nothing and K5 is not driven
+    if !Relays::feedback_enabled() {
+        return;
+    }
     Relays::shared().open_master_from_isr();
     if let Err(e) = shared_relay_signal().set_from_isr(None, Some(ZoneFault::Overcurrent)) {
         panic!("RelaySignal set_from_isr failed: {:?}", e);
@@ -167,6 +171,13 @@ impl RaleayFn for Relays {
 }
 
 impl Relays {
+    const ZONES: [GpioPeripheral; 4] = [
+        GpioPeripheral::Relay0,
+        GpioPeripheral::Relay1,
+        GpioPeripheral::Relay2,
+        GpioPeripheral::Relay3,
+    ];
+
     #[inline]
     pub fn shared() -> Self {
         Self(Gpio::shared())
@@ -197,10 +208,6 @@ impl Relays {
         }
 
         let signal = shared_relay_signal();
-        if signal.clear(Some(zone), None).is_err() {
-            return false;
-        }
-
         // Every fault raised, not only those of the zone: the ones with no
         // zone to blame go away too. RelaySignal keeps those of other zones
         for fault in ZoneFault::faults(signal.get().1 as usize).into_iter().flatten().filter(|f| f.level() < ZoneFault::SYSTEM) {
@@ -217,7 +224,7 @@ impl Relays {
     /// and a pending overcurrent trip included.
     #[allow(dead_code)] // no caller yet: panel, AT, HA (documents/todo.md 1a-1c)
     pub fn reset_faults(&self) {
-        let _ = shared_relay_signal().clear_all(true, true);
+        let _ = shared_relay_signal().clear_all(false, true);
     }
 
     /// Latches `zone_fault` on `relay` and acts on its level:
@@ -229,7 +236,6 @@ impl Relays {
     /// `None` drops the faults of the zone, as [`Relays::reset_zone`] does.
     fn set_fault(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<(), ZoneFault> {
         let Some(fault) = zone_fault else {
-            // Not through RelaySignal::set: it would mark the relay in fault
             if let Some(zone) = relay {
                 self.reset_zone(zone);
             }
@@ -248,6 +254,12 @@ impl Relays {
             }
         };
 
+        // The trip of the ISR has found its culprit: left latched, it would
+        // refuse every zone. Before the new fault, whose flags it may share
+        if matches!(fault, ZoneFault::Short | ZoneFault::MasterShort) && shared_relay_signal().has_fault(ZoneFault::Overcurrent) {
+            let _ = shared_relay_signal().clear(None, Some(ZoneFault::Overcurrent));
+        }
+
         // After the abort: the valves are cut off before anything else.
         // The caller needs the shield fault, not the reason it was not latched
         if let Err(e) = shared_relay_signal().set(relay, Some(fault)) {
@@ -264,23 +276,15 @@ impl Relays {
         if shared_relay_signal().get().1 & ZoneFault::Overcurrent as EventBits == 0 {
             return;
         }
-        todo!("Implement settle_trip logic to handle overcurrent trip");
-        //TODO: not impl
-        // let closed = CLOSED.load(Ordering::Acquire);
-        // let mut blamed = false;
-        // for zone in ZONES {
-        //     if Self::output_bit(zone).is_some_and(|bit| closed & bit != 0) {
-        //         log_error!(APP_TAG, "Overcurrent tripped while {:?} was on: zone shorted", zone);
-        //         self.set_fault(zone, Some(ZoneFault::Short));
-        //         blamed = true;
-        //     }
-        // }
-        // if !blamed {
-        //     log_error!(APP_TAG, "Overcurrent tripped with no zone on");
-        //     self.set_fault(GpioPeripheral::RelayMaster, Some(ZoneFault::Overcurrent));
-        // }
+        // The ISR opens K5 only, the zone closed at the trip is still marked.
+        // With none the trip stays latched as it is, for every zone
+        for zone in Self::ZONES {
+            if Self::is_closed(zone) {
+                log_error!(APP_TAG, "Overcurrent tripped while {:?} was on: zone shorted", zone);
+                let _ = self.set_fault(Some(zone), Some(ZoneFault::Short));
+            }
+        }
     }
-
 
     pub(super) fn load_feedback_enabled(&self) -> Result<bool> {
         let enabled = self.0.read(&GpioPeripheral::FaultBackEnabled)? == 0;
@@ -296,40 +300,29 @@ impl Relays {
     /// K5 and every zone relay open, as far as `Relays` commanded them.
     #[inline]
     fn check_all_zones_are_off(&self) -> bool {
-        //TODO: not impl
-        //CLOSED.load(Ordering::Acquire) == 0
-        todo!("Implement check_all_zones_are_off logic to verify that all zones are off");
+        shared_relay_signal().get().0 == 0
     }
 
-    //TODO: not impl
-    /// Bit of `relay` in [`CLOSED`], `None` for what is not a relay.
-    // fn output_bit(relay: GpioPeripheral) -> Option<u8> {
-    //     match relay {
-    //         GpioPeripheral::RelayMaster => Some(1 << 0),
-    //         GpioPeripheral::Relay0 => Some(1 << 1),
-    //         GpioPeripheral::Relay1 => Some(1 << 2),
-    //         GpioPeripheral::Relay2 => Some(1 << 3),
-    //         GpioPeripheral::Relay3 => Some(1 << 4),
-    //         _ => None,
-    //     }
-    // }
+    /// `true` if `relay` is closed, as far as `Relays` commanded it.
+    fn is_closed(relay: GpioPeripheral) -> bool {
+        let index: Result<RelayIndex> = relay.try_into();
+        index.is_ok_and(|index| shared_relay_signal().get().0 & index as EventBits != 0)
+    }
 
     /// Drives one relay output and, if the write went through, records it
-    /// in [`CLOSED`]. Every relay write goes through here.
+    /// in `RelaySignal`. Every relay write goes through here.
     fn write(&self, relay: GpioPeripheral, closed: bool) -> OsalRsBool {
-        //TODO: not impl
-        // let Some(bit) = Self::output_bit(relay) else {
-        //     return OsalRsBool::False;
-        // };
+        let index: Result<RelayIndex> = relay.try_into();
+        if index.is_err() {
+            return OsalRsBool::False;
+        }
+
         let ret = self.0.write(&relay, closed as u32);
-        //TODO: not impl
-        // if ret == OsalRsBool::True {
-        //     if closed {
-        //         CLOSED.fetch_or(bit, Ordering::AcqRel);
-        //     } else {
-        //         CLOSED.fetch_and(!bit, Ordering::AcqRel);
-        //     }
-        // }
+        if ret == OsalRsBool::True {
+            let signal = shared_relay_signal();
+            // Fails only for what is not a relay, refused above
+            let _ = if closed { signal.set(Some(relay), None) } else { signal.clear(Some(relay), None) };
+        }
         ret
     }
 
@@ -339,10 +332,9 @@ impl Relays {
     fn open_master_from_isr(&self) {
         let master = GpioPeripheral::RelayMaster;
         if self.0.write_from_isr(&master, 0) == OsalRsBool::True {
-            //TODO: not impl
-            // if let Some(bit) = Self::output_bit(master) {
-            //     CLOSED.fetch_and(!bit, Ordering::AcqRel);
-            // }
+            // If refused (timer queue full) K5 stays marked closed: the next
+            // start is refused until a switch-off writes K5 again
+            let _ = shared_relay_signal().clear_from_isr(Some(master), None);
         }
     }
 
@@ -551,9 +543,12 @@ impl Relays {
             return ret
         }
 
-        // Step 2b: one zone at a time, so this was the last one and K5 has
-        // nothing left to feed. TODO: open K5 only when CLOSED has no zone
-        // left, once CLOSED is implemented
+        // Another zone is watering, this one was already off: K5 feeds it
+        if Self::ZONES.into_iter().any(Self::is_closed) {
+            return Ok(())
+        }
+
+        // Step 2b: that was the last zone, K5 has nothing left to feed
         if self.write(GpioPeripheral::RelayMaster, false) == OsalRsBool::False {
             log_error!(APP_TAG, "Failed to set relay master to 0");
             return self.set_fault(Some(relay_index), Some(ZoneFault::GPIOFail))

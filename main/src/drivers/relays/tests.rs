@@ -27,7 +27,7 @@
 use core::time::Duration;
 
 use osal_rs::os::System;
-use osal_rs::utils::Result;
+use osal_rs::utils::{OsalRsBool, Result};
 
 use super::Relays;
 use crate::drivers::platform::GpioPeripheral;
@@ -116,6 +116,36 @@ fn test_faults_all() -> Result<()> {
     test_assert!(faults.iter().all(Option::is_some));
     let mask = faults.iter().flatten().fold(0, |mask, fault| mask | *fault as usize);
     test_assert_eq!(mask, 0x01_FF_F0);
+    Ok(())
+}
+
+/// The relay bits follow the outputs, and neither a fault nor its reset
+/// touches them.
+fn test_closed_relays() -> Result<()> {
+    let relays = Relays::shared();
+    let ret = closed_relays(&relays);
+    relays.write(RELAYS[0], false);
+    relays.reset_faults();
+    ret
+}
+
+fn closed_relays(relays: &Relays) -> Result<()> {
+    let relay = RELAYS[0];
+    test_assert!(relays.check_all_zones_are_off());
+    test_assert_eq!(relays.write(GpioPeripheral::LedRed, true), OsalRsBool::False);
+    test_assert!(relays.check_all_zones_are_off());
+
+    test_assert_eq!(relays.write(relay, true), OsalRsBool::True);
+    test_assert!(Relays::is_closed(relay) && !Relays::is_closed(RELAYS[1]));
+    test_assert_eq!(relays.set_relay_state(RELAYS[1], true), Err(ZoneFault::NotAllZonesAreOff));
+
+    shared_relay_signal().set(Some(relay), Some(ZoneFault::OpenCircuit))?;
+    test_assert!(relays.reset_zone(relay));
+    relays.reset_faults();
+    test_assert!(Relays::is_closed(relay), "reset marked the relay open");
+
+    test_assert_eq!(relays.write(relay, false), OsalRsBool::True);
+    test_assert!(relays.check_all_zones_are_off());
     Ok(())
 }
 
@@ -324,9 +354,12 @@ mod scenarios {
 
     fn run(relays: &Relays, case: &Case) -> Result<()> {
         repair();
-        inject(case.faults)?;
-        // GPIO 5 is read once at init: the NO_FEEDBACK cases drive it later
-        relays.load_feedback_enabled()?;
+        for fault in case.faults {
+            inject(&[fault])?;
+            // GPIO 5 is read once at init: the NO_FEEDBACK cases drive it
+            // later, and it must count before the faults that follow
+            relays.load_feedback_enabled()?;
+        }
 
         let on = relays.set_relay_state(case.zone, true);
         check(case, "on", on, case.on)?;
@@ -410,6 +443,65 @@ mod scenarios {
             relays.reset_faults();
             test_assert!(!tripped(), "trip not reset");
             test_assert!(!relays.overcurrent(), "overcurrent after the reset");
+            Ok(())
+        })
+    }
+
+    /// Closes the relays of `closed`, trips the ISR and waits for it.
+    fn trip(relays: &Relays, closed: &[GpioPeripheral]) -> Result<()> {
+        test_assert_eq!(oc_interrupt(true), OsalRsBool::True);
+        for relay in closed {
+            test_assert_eq!(relays.write(*relay, true), OsalRsBool::True);
+        }
+        inject(&["oc fault"])?;
+        for _ in 0..IRQ_TIMEOUT_MS {
+            if tripped() {
+                break;
+            }
+            System::delay_with_to_tick(Duration::from_millis(1));
+        }
+        test_assert!(tripped(), "trip not latched");
+        test_assert!(!Relays::is_closed(RelayMaster), "K5 still marked closed");
+        inject(&["oc clear"])
+    }
+
+    /// A trip while a zone is on is a short of that zone alone.
+    pub(super) fn test_settle_trip_on_zone() -> Result<()> {
+        with_oc_fault(|relays| {
+            trip(relays, &[RelayMaster, Relay1])?;
+            relays.settle_trip();
+            test_assert!(!tripped(), "trip still pending");
+            test_assert_eq!(relays.fault(Relay1), SHORT);
+            test_assert_eq!(relays.fault(Relay0), NONE);
+            test_assert_eq!(bench::relay_output(Relay1), Some(false));
+            test_assert!(relays.check_all_zones_are_off());
+            Ok(())
+        })
+    }
+
+    /// A trip with no zone on concerns all of them, until the manual reset.
+    pub(super) fn test_settle_trip_without_zone() -> Result<()> {
+        with_oc_fault(|relays| {
+            trip(relays, &[RelayMaster])?;
+            relays.settle_trip();
+            for zone in [Relay0, Relay1, Relay2, Relay3] {
+                test_assert_eq!(relays.fault(zone), Some(ZoneFault::Overcurrent), "{zone:?}");
+            }
+            Ok(())
+        })
+    }
+
+    /// Switching off a zone already off leaves K5 to the one watering.
+    pub(super) fn test_off_keeps_other_zone() -> Result<()> {
+        with_oc_fault(|relays| {
+            for relay in [RelayMaster, Relay0] {
+                test_assert_eq!(relays.write(relay, true), OsalRsBool::True);
+            }
+            test_assert_eq!(relays.set_relay_state(Relay1, false), Ok(()));
+            test_assert_eq!(bench::relay_output(RelayMaster), Some(true), "K5 opened");
+            test_assert_eq!(relays.set_relay_state(Relay0, false), Ok(()));
+            test_assert_eq!(bench::relay_output(RelayMaster), Some(false), "K5 left closed");
+            test_assert!(relays.check_all_zones_are_off());
             Ok(())
         })
     }
@@ -504,7 +596,10 @@ mod scenarios {
 }
 
 #[cfg(feature = "emulator")]
-use scenarios::{test_critical_latch, test_fault_scenarios, test_overcurrent_pin, test_overcurrent_trip, test_zone_reset};
+use scenarios::{
+    test_critical_latch, test_fault_scenarios, test_off_keeps_other_zone, test_overcurrent_pin, test_overcurrent_trip,
+    test_settle_trip_on_zone, test_settle_trip_without_zone, test_zone_reset,
+};
 
 pub(crate) fn run_all_tests(stats: &mut TestStats) {
     run_tests!(TAG, stats;
@@ -512,6 +607,7 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_faults_single,
         test_faults_multiple,
         test_faults_all,
+        test_closed_relays,
         test_fault_per_zone,
         test_reject_non_relay,
         test_outputs_not_readable,
@@ -521,6 +617,9 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
     run_tests!(TAG, stats;
         test_overcurrent_pin,
         test_overcurrent_trip,
+        test_settle_trip_on_zone,
+        test_settle_trip_without_zone,
+        test_off_keeps_other_zone,
         test_fault_scenarios,
         test_zone_reset,
         test_critical_latch,

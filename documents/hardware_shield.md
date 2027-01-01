@@ -443,20 +443,19 @@ Branch `feat/relay_feedback`, lavoro in corso.
     (`set_state_false`) segue i passi 1 e 2b.
   - Logica di feedback scelta da `FaultBackEnabled` (GP5, pull-down): basso = attiva; alto = nessun
     controllo del §7 e K5 mai comandato.
-  - ISR su `OcFault`: apre K5 direttamente (`open_master_from_isr`) e alza `OC_TRIPPED`.
+  - ISR su `OcFault`: apre K5 direttamente (`open_master_from_isr`) e alza `Overcurrent` in
+    `RelaySignal`. `settle_trip()` lo attribuisce alla zona chiusa (`Short`); senza zone chiuse
+    resta un guasto di sistema.
+  - Stato in `RelaySignal`: i bit `relay` sono i relè comandati chiusi (K5 compreso), i guasti
+    sono salvati per zona, più quelli senza zona. `reset_zone()` e `reset_faults()` non toccano
+    i bit dei relè.
+  - K5 si apre allo spegnimento dell'ultima zona chiusa (passo 2a).
   - `turn_off_all_relays` spegne le 4 zone tramite `set_relay_state`. `Sprinkler::switch_relay`
     passa da `Relays::set_relay_state`.
 - **Da fare (TODO nel codice):**
-  - Storage dei guasti: `fault()` ritorna sempre `None`, `set_fault()` e `reset_faults()` sono
-    vuoti. Nessun guasto viene salvato e `OC_TRIPPED` non si azzera mai.
-  - `CLOSED`: `check_all_zones_are_off()` ritorna sempre `true`; `live_zone()` ritorna sempre
-    `Relay0`, quindi con la logica di feedback attiva ogni accensione si ferma al passo 1;
-    `zone_index()` ritorna sempre `1`.
-  - `settle_trip()`: lo scatto dell'ISR non viene attribuito a nessuna zona (`Short` /
-    `Overcurrent`).
-  - `abort()` è commentato dal passo 1 in poi: dopo un guasto K5 e la zona restano chiusi.
+  - `live_zone()` è un `todo!()`: con la logica di feedback attiva ogni accensione va in panic al
+    passo 1.
   - Molti ritorni sono ancora `UnhandledError` invece del guasto o di `GPIOFail`.
-  - K5 si apre a ogni spegnimento, non solo dopo l'ultima zona (passo 2a non rispettato).
   - Passo 5 (controllo durante l'irrigazione) non implementato.
 - `RelayFb*` e `OcFault` sono configurati `NoPull` perché il pull-up è sullo shield. Sulla scheda
   di sviluppo (modulo relè, senza shield) questi pin restano flottanti e leggono valori casuali:
