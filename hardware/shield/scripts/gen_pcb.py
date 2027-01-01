@@ -17,8 +17,10 @@ compensation and GND vias); everything else is routed by route_pcb.py.
 
 Usage: gen_pcb.py [--force]
        gen_pcb.py --update-models
+       gen_pcb.py --update-fields
 Refuses to overwrite an existing board without --force. --update-models only replaces the 3D
-models of the existing board (see MODELS_3D), without touching placement or routing.
+models of the existing board (see MODELS_3D), without touching placement or routing;
+--update-fields does the same for the values and the part numbers (MPN) of the schematic.
 """
 
 import json
@@ -78,7 +80,7 @@ PLACEMENT = {
     "D2": (32, 25, 0, "c"), "C1": (14, 26, 0, "c"), "C2": (42, 20, 270, "c"),
     # 5 V buck (left, middle), routed in BUCK_TRACKS: power stage above U1 (SW is pin 8, top
     # right), compensation and feedback below it (pins 4-6), away from the SW node.
-    "U1": (16, 47, 0, "c"), "C3": (6.6, 45, 90, "c"), "C22": (9.8, 45, 90, "c"), "C4": (15, 42.6, 0, "c"),
+    "U1": (16, 47, 0, "c"), "C3": (6.7, 45, 90, "c"), "C22": (10.2, 45, 90, "c"), "C4": (15, 42.6, 0, "c"),
     "D3": (22, 39.5, 180, "c"), "L1": (34.5, 45.09, 180, "c"), "C7": (44, 45, 90, "c"), "C8": (47, 45, 90, "c"),
     "R1": (13.3, 52.5, 270, "c"), "R3": (16.8, 52.5, 90, "c"), "R4": (19.6, 52.5, 270, "c"),
     "R2": (23, 52.5, 270, "c"), "C6": (25.8, 52.5, 270, "c"), "C5": (23, 56, 270, "c"),
@@ -123,7 +125,7 @@ FEEDBACK = {"K1": ("U3", "R15", "R16", "R17", "C10"), "K2": ("U4", "R18", "R19",
             "K3": ("U5", "R21", "R22", "R23", "C12"), "K4": ("U6", "R24", "R25", "R26", "C13")}
 for k, (u, r1, r2, rpu, c) in FEEDBACK.items():
     x = RELAY_X[k]
-    PLACEMENT[u] = (x + 2, 60, 270, "c")   # gull-wing pads: 2 mm lower, for the VALVE_COM lane
+    PLACEMENT[u] = (x + 2, 59.5, 270, "c")   # gull-wing pads: lower, leaves room for the VALVE_COM lane
     PLACEMENT[r1] = (x - 7, 58, 270, "c")   # Z pad on top: the 24 VAC side stays up
     PLACEMENT[r2] = (x - 4, 58, 90, "c")
     PLACEMENT[rpu] = (x + 7, 56, 90, "c")
@@ -153,8 +155,8 @@ BUCK_TRACKS = [
     # power GND on top: C7/C8 -> D3 anode -> C3/C22 (input loop closes through D3)
     ("GND", "F.Cu", 1.5, ["C7.2", (44, 34.5)]),
     ("GND", "F.Cu", 1.5, ["C8.2", (47, 34.5), (16, 34.5), (16, 39.5)]),
-    ("GND", "F.Cu", 1.5, ["D3.2", (6.6, 39.5), "C3.2"]),
-    ("GND", "F.Cu", 1.5, [(9.8, 39.5), "C22.2"]),
+    ("GND", "F.Cu", 1.5, ["D3.2", (6.7, 39.5), "C3.2"]),
+    ("GND", "F.Cu", 1.5, [(10.2, 39.5), "C22.2"]),
     ("GND", "F.Cu", 0.6, ["U1.7", (16.6, 46.36)]),
     # compensation, RT and feedback (feedback divider sensed at C7)
     ("/Power/BUCK_COMP", "F.Cu", 0.3, ["U1.6", (23, 47.64), "R2.1"]),
@@ -170,13 +172,13 @@ BUCK_TRACKS = [
     ("GND", "F.Cu", 0.4, ["C5.2", (24.6, 56.95)]),
     # bottom spine: joins the vias and the U1 thermal pad; the stub at (16, 61) is
     # where the autorouter connects the rest of GND
-    ("GND", "B.Cu", 0.8, [(6.6, 41.5), (16, 41.5), (16, 61)]),
+    ("GND", "B.Cu", 0.8, [(6.7, 41.5), (16, 41.5), (16, 61)]),
     ("GND", "B.Cu", 0.8, [(16, 37), (16, 41.5)]),
     ("GND", "B.Cu", 0.8, [(13.3, 55.2), (25.8, 55.2)]),
     ("GND", "B.Cu", 0.8, [(24.6, 55.2), (24.6, 56.95)]),
 ]
 BUCK_VIAS = [  # GND, 0.8/0.4
-    (6.6, 41.5), (9.8, 41.5), (16, 37), (22, 34.5), (28, 34.5), (34, 34.5), (40, 34.5), (44, 38), (47, 38),
+    (6.7, 41.5), (10.2, 41.5), (16, 37), (22, 34.5), (28, 34.5), (34, 34.5), (40, 34.5), (44, 38), (47, 38),
     (13.3, 55.2), (19.6, 55.2), (25.8, 55.2), (24.6, 56.95),
 ]
 
@@ -380,6 +382,24 @@ def set_3d_models(fp):
         fp.Models().push_back(m)
 
 
+def set_mpn(fp, mpn):
+    if mpn:
+        fp.SetField("MPN", mpn)
+        fp.GetFieldByName("MPN").SetVisible(False)
+
+
+def update_fields(out):
+    comps, _ = read_netlist()
+    board = pcbnew.LoadBoard(out)
+    for c in comps:
+        fp = board.FindFootprintByReference(c["ref"])
+        assert fp is not None and fp.GetFPIDAsString() == c["footprint"], "%s: footprint changed" % c["ref"]
+        fp.SetValue(c["value"])
+        set_mpn(fp, c["mpn"])
+    board.Save(out)
+    print("values and part numbers updated in", out)
+
+
 def update_models(out):
     board = pcbnew.LoadBoard(out)
     for fp in board.GetFootprints():
@@ -392,6 +412,9 @@ def main():
     out = os.path.join(OUT_DIR, PROJECT + ".kicad_pcb")
     if "--update-models" in sys.argv:
         update_models(out)
+        return
+    if "--update-fields" in sys.argv:
+        update_fields(out)
         return
     if os.path.exists(out) and "--force" not in sys.argv:
         sys.exit("%s exists: it may contain manual edits. Use --force to overwrite." % out)
@@ -414,9 +437,7 @@ def main():
         set_3d_models(fp)
         fp.SetReference(c["ref"])
         fp.SetValue(c["value"])
-        if c["mpn"]:
-            fp.SetField("MPN", c["mpn"])
-            fp.GetFieldByName("MPN").SetVisible(False)
+        set_mpn(fp, c["mpn"])
         # Path = sheet symbol uuid(s) + symbol uuid: links the footprint to its symbol.
         fp.SetPath(pcbnew.KIID_PATH(c["sheet_tstamps"] + c["tstamp"]))
         fp.SetSheetfile(c["sheet_file"])

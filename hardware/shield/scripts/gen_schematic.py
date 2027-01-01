@@ -169,6 +169,7 @@ FP_R = "Resistor_SMD:R_0805_2012Metric"
 FP_R_HV = "Resistor_SMD:R_1206_3216Metric"
 FP_C = "Capacitor_SMD:C_0805_2012Metric"
 FP_C_BIG = "Capacitor_SMD:C_1206_3216Metric"
+FP_C_HV = "Capacitor_SMD:C_1210_3225Metric"
 FP_TVS = "Diode_SMD:D_SMB"
 
 # Orderable part numbers of the parts that are not generic, by value (MPN field of the symbol).
@@ -182,6 +183,21 @@ MPN = {
     "LTV-814S": "LTV-814S-TA1-A",
     "ACS724LLCTR-05AB-T": "ACS724LLCTR-05AB-T",
     "DS3231SN#": "DS3231SN#",
+    "LM393B": "LM393BIDR",              # -40..85 C; the plain LM393 is only specified for 0..70 C
+    "B360": "B360-13-F",
+    "SS14": "SS14-E3/61T",
+    "SMBJ40CA": "SMBJ40CA",
+    "1N4148W": "1N4148W-7-F",
+    "BAT54S": "BAT54S-7-F",
+    "MMBT2222A": "MMBT2222A-7-F",
+    "SRD-05VDC-SL-C": "SRD-05VDC-SL-C",
+    "4.7uF 100V": "C3225X7S2A475K200AB",
+    "47uF 10V": "GRM31CR61A476KE15L",
+    "470uF 63V": "EEU-FR1J471",
+    "CR2032": "3034",                   # Keystone holder, the cell is not included
+    "24VAC_IN": "1715721",              # Phoenix Contact MKDS 1,5/ 2-5,08
+    "VALVES": "1710726",                # Phoenix Contact MKDS 1,5/ 6-5,08
+    "RESET": "B3F-1000",
 }
 
 # Hierarchy: one A3 sub-sheet per functional area, all in the root sheet.
@@ -279,7 +295,7 @@ def design():
     part("U", "Regulator_Switching:TPS54360DDA", "TPS54360BDDA", "Package_SO:TI_SO-PowerPAD-8_ThermalVias",
          50, 115, {"2": "VDC", "4": "BUCK_RT", "3": NC, "7": "GND", "9": "GND",
                    "1": "BUCK_BOOT", "8": "BUCK_SW", "6": "BUCK_COMP", "5": "BUCK_FB"})
-    C(80, 115, "2.2uF 100V", "VDC", "GND", FP_C_BIG)
+    C(80, 115, "4.7uF 100V", "VDC", "GND", FP_C_HV)
     R(95, 115, "243k", "BUCK_RT", "GND")
     C(120, 115, "100nF", "BUCK_BOOT", "BUCK_SW")
     R(135, 115, "6.98k", "BUCK_COMP", "BUCK_CC")
@@ -302,7 +318,7 @@ def design():
          "FB 52.3k / 10k 1%: 4.98 V.\n"
          "L1 33uH, Isat 11 A (SRP1265A).\n"
          "Cout 2x 47uF 10V X5R/X7R.\n"
-         "Cin 2x 2.2uF 100V (C3, C22).\n"
+         "Cin 2x 4.7uF 100V 1210 (C3, C22).\n"
          "COMP 6.98k + 27nF // 120pF,\n"
          "fco about 12.8 kHz.\n"
          "EN open: enabled (7.4.1).\n"
@@ -376,11 +392,11 @@ def design():
     R(522, 50, "20k", "I_DIV", "AGND")
     R(537, 50, "1k", "I_DIV", "I_SENSE")
     C(552, 50, "100nF", "I_SENSE", "AGND")
-    part("U_CMP", "Comparator:LM393", "LM393", "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+    part("U_CMP", "Comparator:LM393", "LM393B", "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
          442, 105, {"3": "VTH_HI", "2": "I_RAW", "1": "OC_FAULT_N"}, unit=1)
-    part("U_CMP", "Comparator:LM393", "LM393", "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+    part("U_CMP", "Comparator:LM393", "LM393B", "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
          442, 135, {"5": "I_RAW", "6": "VTH_LO", "7": "OC_FAULT_N"}, unit=2)
-    part("U_CMP", "Comparator:LM393", "LM393", "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+    part("U_CMP", "Comparator:LM393", "LM393B", "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
          477, 120, {"8": "+5V", "4": "GND"}, unit=3)
     C(492, 120, "100nF", "+5V", "GND")
     R(507, 105, "18k", "+5V", "VTH_HI")
@@ -440,7 +456,7 @@ def design():
     # ---------------------------------------------------- additions (kept last: refs stay stable)
     on_sheet("Power", 2, 6)
     # Second buck input capacitor: the datasheet asks for >= 3 uF effective X5R/X7R (8.2.2.6).
-    C(107, 130, "2.2uF 100V", "VDC", "GND", FP_C_BIG)
+    C(107, 130, "4.7uF 100V", "VDC", "GND", FP_C_HV)
 
 
 # ---------------------------------------------------------------- emitter

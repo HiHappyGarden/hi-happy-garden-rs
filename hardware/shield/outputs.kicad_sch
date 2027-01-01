@@ -2788,6 +2788,15 @@
 				(hide yes)
 			)
 		)
+		(property "MPN" "MMBT2222A-7-F"
+			(at 50.8 76.2 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
 		(pin "1"
 			(uuid "0f14868b-cbc9-5d57-b903-3f108a4a1dbe")
 		)
@@ -2978,6 +2987,15 @@
 				(hide yes)
 			)
 		)
+		(property "MPN" "1N4148W-7-F"
+			(at 66.04 50.8 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
 		(pin "1"
 			(uuid "2c407f6e-ed3b-569a-b756-401c9f557780")
 		)
@@ -3138,6 +3156,15 @@
 			)
 		)
 		(property "Description" "Sanyo SRD relay, Single Pole Miniature Power Relay,"
+			(at 76.2 83.82 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "SRD-05VDC-SL-C"
 			(at 76.2 83.82 0)
 			(effects
 				(font
@@ -3360,6 +3387,15 @@
 			)
 		)
 		(property "Description" "Bidirectional transient-voltage-suppression diode"
+			(at 71.12 119.38 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "SMBJ40CA"
 			(at 71.12 119.38 0)
 			(effects
 				(font
@@ -3780,6 +3816,15 @@
 				(hide yes)
 			)
 		)
+		(property "MPN" "MMBT2222A-7-F"
+			(at 124.46 76.2 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
 		(pin "1"
 			(uuid "37f61078-3705-5c53-8606-bcb2e7aba4c6")
 		)
@@ -3970,6 +4015,15 @@
 				(hide yes)
 			)
 		)
+		(property "MPN" "1N4148W-7-F"
+			(at 139.7 50.8 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
 		(pin "1"
 			(uuid "af0c10d7-6a8b-5854-a525-1f4fdd6d0968")
 		)
@@ -4130,6 +4184,15 @@
 			)
 		)
 		(property "Description" "Sanyo SRD relay, Single Pole Miniature Power Relay,"
+			(at 149.86 83.82 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "SRD-05VDC-SL-C"
 			(at 149.86 83.82 0)
 			(effects
 				(font
@@ -4352,6 +4415,15 @@
 			)
 		)
 		(property "Description" "Bidirectional transient-voltage-suppression diode"
+			(at 144.78 119.38 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "SMBJ40CA"
 			(at 144.78 119.38 0)
 			(effects
 				(font
@@ -4772,6 +4844,15 @@
 				(hide yes)
 			)
 		)
+		(property "MPN" "MMBT2222A-7-F"
+			(at 200.66 76.2 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
 		(pin "1"
 			(uuid "7c0f7b65-97c6-53ba-ad55-9e32653d9099")
 		)
@@ -4962,6 +5043,15 @@
 				(hide yes)
 			)
 		)
+		(property "MPN" "1N4148W-7-F"
+			(at 215.9 50.8 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
 		(pin "1"
 			(uuid "d15e74d7-766e-505b-a191-ecba3a718dbc")
 		)
@@ -5122,6 +5212,15 @@
 			)
 		)
 		(property "Description" "Sanyo SRD relay, Single Pole Miniature Power Relay,"
+			(at 226.06 83.82 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "SRD-05VDC-SL-C"
 			(at 226.06 83.82 0)
 			(effects
 				(font
@@ -5344,6 +5443,15 @@
 			)
 		)
 		(property "Description" "Bidirectional transient-voltage-suppression diode"
+			(at 220.98 119.38 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "SMBJ40CA"
 			(at 220.98 119.38 0)
 			(effects
 				(font
@@ -5764,6 +5872,15 @@
 				(hide yes)
 			)
 		)
+		(property "MPN" "MMBT2222A-7-F"
+			(at 274.32 76.2 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
 		(pin "1"
 			(uuid "3174faa6-1198-53bb-bedf-047196694284")
 		)
@@ -5954,6 +6071,15 @@
 				(hide yes)
 			)
 		)
+		(property "MPN" "1N4148W-7-F"
+			(at 289.56 50.8 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
 		(pin "1"
 			(uuid "9667e30e-6c58-5c4b-a7e6-a1fc2a04b73f")
 		)
@@ -6114,6 +6240,15 @@
 			)
 		)
 		(property "Description" "Sanyo SRD relay, Single Pole Miniature Power Relay,"
+			(at 299.72 83.82 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "SRD-05VDC-SL-C"
 			(at 299.72 83.82 0)
 			(effects
 				(font
@@ -6336,6 +6471,15 @@
 			)
 		)
 		(property "Description" "Bidirectional transient-voltage-suppression diode"
+			(at 294.64 119.38 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "SMBJ40CA"
 			(at 294.64 119.38 0)
 			(effects
 				(font
@@ -6756,6 +6900,15 @@
 				(hide yes)
 			)
 		)
+		(property "MPN" "MMBT2222A-7-F"
+			(at 350.52 76.2 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
 		(pin "1"
 			(uuid "e3ecc10e-4172-55a3-91cf-35e2954c9f19")
 		)
@@ -6946,6 +7099,15 @@
 				(hide yes)
 			)
 		)
+		(property "MPN" "1N4148W-7-F"
+			(at 365.76 50.8 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
 		(pin "1"
 			(uuid "eb383f4f-da43-59e3-8f41-a75b80569013")
 		)
@@ -7106,6 +7268,15 @@
 			)
 		)
 		(property "Description" "Sanyo SRD relay, Single Pole Miniature Power Relay,"
+			(at 375.92 83.82 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "SRD-05VDC-SL-C"
 			(at 375.92 83.82 0)
 			(effects
 				(font
@@ -7338,6 +7509,15 @@
 			)
 		)
 		(property "Description" "Bidirectional transient-voltage-suppression diode"
+			(at 370.84 119.38 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "SMBJ40CA"
 			(at 370.84 119.38 0)
 			(effects
 				(font
@@ -10751,6 +10931,15 @@
 			)
 		)
 		(property "Description" "Generic screw terminal, single row, 01x06, script generated (kicad-library-utils/schlib/autogen/connector/)"
+			(at 43.18 238.76 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "1710726"
 			(at 43.18 238.76 0)
 			(effects
 				(font

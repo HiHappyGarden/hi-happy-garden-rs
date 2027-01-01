@@ -2827,7 +2827,7 @@
 				)
 			)
 		)
-		(property "Value" "LM393"
+		(property "Value" "LM393B"
 			(at 52.07 118.11 0)
 			(effects
 				(font
@@ -2854,6 +2854,15 @@
 			)
 		)
 		(property "Description" "Low-Power, Low-Offset Voltage, Dual Comparators, DIP-8/SOIC-8/TO-99-8"
+			(at 45.72 114.3 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "LM393BIDR"
 			(at 45.72 114.3 0)
 			(effects
 				(font
@@ -2973,7 +2982,7 @@
 				)
 			)
 		)
-		(property "Value" "LM393"
+		(property "Value" "LM393B"
 			(at 52.07 148.59 0)
 			(effects
 				(font
@@ -3000,6 +3009,15 @@
 			)
 		)
 		(property "Description" "Low-Power, Low-Offset Voltage, Dual Comparators, DIP-8/SOIC-8/TO-99-8"
+			(at 45.72 144.78 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "LM393BIDR"
 			(at 45.72 144.78 0)
 			(effects
 				(font
@@ -3119,7 +3137,7 @@
 				)
 			)
 		)
-		(property "Value" "LM393"
+		(property "Value" "LM393B"
 			(at 87.63 133.35 0)
 			(effects
 				(font
@@ -3146,6 +3164,15 @@
 			)
 		)
 		(property "Description" "Low-Power, Low-Offset Voltage, Dual Comparators, DIP-8/SOIC-8/TO-99-8"
+			(at 81.28 129.54 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "LM393BIDR"
 			(at 81.28 129.54 0)
 			(effects
 				(font
@@ -4934,6 +4961,15 @@
 			)
 		)
 		(property "Description" "Vr 30V, If 200mA, Dual schottky barrier diode, in series, SOT-323"
+			(at 276.86 55.88 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "BAT54S-7-F"
 			(at 276.86 55.88 0)
 			(effects
 				(font

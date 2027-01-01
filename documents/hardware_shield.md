@@ -1,6 +1,6 @@
 # Shield hardware — Hi Happy Garden
 
-Stato al 2027-01-01. Documento di progetto. Lo schema KiCad (fogli A3) e una prima bozza del PCB
+Stato al 2027-01-02. Documento di progetto. Lo schema KiCad (fogli A3) e una prima bozza del PCB
 con sbroglio automatico sono in `hardware/shield/` (§9). Il firmware non è ancora stato
 modificato: i task sono descritti nel §8.
 
@@ -113,7 +113,7 @@ f_SW 400 kHz, diodo 0,7 V, DCR dell'induttore 50 mΩ (ipotesi).
 | C_OUT per sovraelongazione | (33) > 32,4 µF (da 1,5 A a 0,5 A) | |
 | C_OUT per ripple | (34) > 4,2 µF; ESR (35) < 74 mΩ | |
 | C_OUT scelto | 2 × 47 µF 10 V X5R/X7R; 58,3 µF effettivi e 2,5 mΩ come nell'esempio TI | **2 × 47 µF 10 V** |
-| C_IN | almeno 3 µF effettivi X5R/X7R, tensione > V_IN max (§8.2.2.6) | **2 × 2,2 µF 100 V** (C3, C22) |
+| C_IN | almeno 3 µF effettivi X5R/X7R, tensione > V_IN max (§8.2.2.6) | **2 × 4,7 µF 100 V** in 1210 (C3, C22) |
 | Polo del modulatore | (44) 1,5 A / (2π × 5 V × 58,3 µF) = 819 Hz | |
 | Zero dell'ESR | (45) 1 / (2π × 2,5 mΩ × 58,3 µF) = 1092 kHz | |
 | Frequenza di crossover | (46) 29,9 kHz, (47) 12,8 kHz → si usa la minore | **f_co 12,8 kHz** |
@@ -562,13 +562,13 @@ a 2 strati, fori M3 negli angoli.
     script toglie dal DSN i pin delle altre. Le net AC però devono restarci, altrimenti
     Freerouting applica ai loro pad l'isolamento di 0,2 mm invece di 0,5 mm;
   - il risultato cambia un po' da un'esecuzione all'altra.
-- **Verifica** (2027-01-01, `kicad-cli`): ERC con 0 violazioni; DRC senza errori, 0 connessioni
+- **Verifica** (2027-01-02, `kicad-cli`): ERC con 0 violazioni; DRC senza errori, 0 connessioni
   mancanti, parità schema/PCB senza differenze, serigrafia senza sovrapposizioni. Resta solo
   l'avviso `lib_footprint_mismatch` sulla Pico (vedi sotto).
-- **Risultato:** 272 via. Piste sul lato inferiore 1099 mm. Nessuna pista AC nella zona logica,
-  nessuna pista di +5V o VDC aggiunta dal router dentro il buck. Restano 5 tratti di segnale da
-  0,2–0,24 mm e 7 tratti AC ristretti a 0,6–0,75 mm. I pad 28 (GND) della Pico e 2 (GND) di J3
-  hanno il collegamento pieno al piano, perché le piste vicine tagliavano i raggi del thermal.
+- **Risultato:** 288 via. Piste sul lato inferiore 1028 mm. Nessuna pista AC nella zona logica,
+  nessuna pista di +5V o VDC aggiunta dal router dentro il buck. Restano 3 tratti di segnale da
+  0,187 mm (LED_R e VBAT), 2 da 0,2 mm e 6 tratti AC ristretti a 0,6–0,75 mm. I pad 23 e 28 (GND)
+  della Pico hanno il collegamento pieno al piano, perché le piste vicine tagliavano i raggi del thermal.
 - **Posizioni sensibili:** il risultato dipende molto da U3–U6, F2 e C2 in `gen_pcb.py`. Con spostamenti
   di 0,5–1 mm il router può lasciare connessioni aperte: controllare sempre la riga `DRC` finale.
 - **Serigrafia:** i riferimenti in conflitto sono spostati in automatico attorno al componente.
@@ -585,7 +585,7 @@ a 2 strati, fori M3 negli angoli.
 1. **Revisione a vista in KiCad:** lo sbroglio è automatico; controllare soprattutto il
    percorso di VSYS da D4 alla Pico, le piste analogiche (I_DIV, SUP_SENSE) e il corridoio di
    VALVE_COM.
-2. **Regole del fornitore:** piste minime da 0,2 mm e isolamento di 0,2 mm sui segnali, da
+2. **Regole del fornitore:** piste minime da 0,187 mm e isolamento di 0,2 mm sui segnali, da
    confrontare con le regole del fornitore scelto.
 3. **Contenitore e fori di fissaggio:** la scatola scelta (§9.1) accoglie lo shield così com'è
    (150 × 110 mm, fori M3 a 142 × 102 mm) su un pannello interno, quindi piazzamento e sbroglio
@@ -623,7 +623,7 @@ c'è un'interferenza.
 
 ### 9.2 Componenti: ciclo di vita e montaggio
 
-Verifica del 2027-01-01 su datasheet dei costruttori e distributori. I codici ordinabili sono nel
+Verifica del 2027-01-02 su datasheet dei costruttori e distributori. I codici ordinabili sono nel
 campo `MPN` dei simboli (tabella `MPN` in `gen_schematic.py`).
 
 | Rif. | Prima | Problema | Adesso |
@@ -635,6 +635,8 @@ campo `MPN` dei simboli (tabella `MPN` in `gen_schematic.py`).
 | U3–U6 | LTV-814, DIP-4 a foro passante | attivo, ma unici integrati da saldare a mano | **LTV-814S-TA1-A**, SMD, stessi pin |
 | U9 | DS3231SN | codice senza `#` fuori produzione | **DS3231SN#**, stesso componente in versione RoHS |
 | U7 | ACS724LLCTR-05AB | codice incompleto | **ACS724LLCTR-05AB-T** |
+| U8 | LM393 | specificato solo per 0–70 °C, la scatola sta all'esterno | **LM393BIDR**, −40…85 °C, stessi pin |
+| C3, C22 | 2,2 µF 100 V in 1206, generico | sotto i 42 V di lavoro la capacità reale rischiava di scendere sotto i 3 µF richiesti | **C3225X7S2A475K200AB** (TDK, 4,7 µF 100 V X7S), formato 1210 |
 | D2 | DF04S | nessuno: attivo. DF04S1 e DF04S2 sono invece obsoleti | invariato |
 
 - **Fori passanti rimasti**, tutti voluti: relè, morsetti, connettori, strip della Pico, pulsante e
@@ -643,9 +645,23 @@ campo `MPN` dei simboli (tabella `MPN` in `gen_schematic.py`).
   le piazzole raccomandate dai due datasheet coincidono (14,2 / 8,0 / 5,0 mm).
 - **PTC in temperatura:** F2 tiene 1,1 A a 23 °C e meno in una scatola al sole. Da confrontare con
   la curva di derating e con i circa 0,6 A di una zona più MV.
-- **Da controllare prima dell'ordine:** stato di D3, D4, TVS, transistor, relè e morsetti, che sono
-  componenti generici con più costruttori e non hanno ancora un `MPN`; disponibilità di DS3231SN# e
-  ACS724, che hanno tempi di consegna lunghi.
+- **Attivi e invariati**, ora con un codice: B360-13-F (D3), SS14-E3/61T (D4), SMBJ40CA (TVS),
+  1N4148W-7-F, BAT54S-7-F, MMBT2222A-7-F, GRM31CR61A476KE15L (C7, C8), EEU-FR1J471 (C1),
+  B3F-1000 (SW1), Keystone 3034 (BT1), Phoenix 1715721 (J1) e 1710726 (J2).
+- **Relè SRD-05VDC-SL-C:** in vendita presso più distributori, ma Songle non pubblica uno stato del ciclo di vita.
+  Il formato è prodotto anche da Sanyou.
+- **Capacità effettiva di C3/C22 e C7/C8:** con la tensione continua applicata è più bassa di quella
+  nominale. C3 + C22 valgono 9,4 µF nominali: per avere i 3 µF effettivi del datasheet basta che a
+  42 V ne resti il 32 %. Da confermare sulla curva TDK (il sito blocca i download automatici). Per
+  l'uscita vale il §4.1.
+- **Altezza di C1:** 25 mm, 5 mm più del modello 3D del footprint. È il componente più alto della scheda, ma nella
+  scatola lo spazio sopra lo shield basta (§9.1).
+- **TVS D1:** blocca a 64,5 V al picco nominale, contro i 65 V massimi assoluti di U1. Il margine è sottile, ma
+  C1 assorbe gran parte dell'impulso.
+- **Senza codice:** resistenze e condensatori comuni, strip, J3 e J4, componenti standard con più costruttori.
+- **Tempi di consegna lunghi** se non a magazzino: DS3231SN#, ACS724, B360-13-F.
+- **Aggiornare i codici:** modificare `MPN`, poi `gen_schematic.py --force` e `gen_pcb.py --update-fields`,
+  che non tocca piazzamento e sbroglio.
 
 ## 10. Punti aperti
 

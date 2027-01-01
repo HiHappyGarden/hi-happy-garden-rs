@@ -4448,6 +4448,15 @@
 				(hide yes)
 			)
 		)
+		(property "MPN" "B3F-1000"
+			(at 45.72 160.02 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
 		(pin "1"
 			(uuid "b2812659-3a40-59bc-9cd9-792059f5a50f")
 		)
@@ -5132,6 +5141,15 @@
 			)
 		)
 		(property "Description" "Single-cell battery"
+			(at 220.98 66.04 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "3034"
 			(at 220.98 66.04 0)
 			(effects
 				(font
