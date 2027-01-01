@@ -110,8 +110,6 @@ where T: LCDDisplayFn + Sync + Send + Clone + 'static
     fn init(&mut self) -> Result<()> {
         log_info!(APP_TAG, "Init app display");
 
-
-        DisplaySignal::init()?;
         let lcd = Arc::clone(&self.lcd);
         let rtc = Arc::clone(&self.rtc);
 

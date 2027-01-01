@@ -65,7 +65,7 @@ static FSM_STATUS_OLD: AtomicU8 = AtomicU8::new(WifiStatus::Disabled as u8);
 
 #[inline]
 fn credentials_lock() -> RawMutexGuard<RawMutex> {
-    RawMutexGuard::acquire(MUTEX.get_or_try_init(RawMutex::new).expect("Failed to create WiFi mutex"))
+    RawMutexGuard::acquire(MUTEX.get_or_try_init(RawMutex::new).expect("Failed to create WiFi mutex")).expect("Failed to lock WiFi mutex")
 }
 
 #[inline]

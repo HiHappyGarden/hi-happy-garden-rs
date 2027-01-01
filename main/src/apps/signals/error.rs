@@ -24,12 +24,13 @@ use core::fmt::Display;
 
 use osal_rs::os::types::EventBits;
 
-use crate::define_signal;
+use crate::{define_signal, traits::relays::ZoneFault};
 
 
 define_signal!(ErrorSignal, ERROR_SIGNAL);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
 pub(in crate::apps) enum ErrorFlag {
     None = 0x00,
     NTP = 0x01,
@@ -37,18 +38,51 @@ pub(in crate::apps) enum ErrorFlag {
     Display = 0x04,
     #[allow(unused)]
     DisplayHeader = 0x08,
+    UnhandledError = ZoneFault::UnhandledError as usize,
+    NotZoneRelay = ZoneFault::NotZoneRelay as usize,
+    GPIOFail = ZoneFault::GPIOFail as usize,
+    NoSupply = ZoneFault::NoSupply as usize,
+    NotAllZonesAreOff = ZoneFault::NotAllZonesAreOff as usize,
+    OpenCircuit = ZoneFault::OpenCircuit as usize,
+    Short = ZoneFault::Short as usize,
+    NoClose = ZoneFault::NoClose as usize,
+    RestCurrent = ZoneFault::RestCurrent as usize,
+    ZoneWelded = ZoneFault::ZoneWelded as usize,
+    MasterShort = ZoneFault::MasterShort as usize,
+    Overcurrent = ZoneFault::Overcurrent as usize,
+    MasterWelded = ZoneFault::MasterWelded as usize,
+}
+
+impl ErrorFlag {
+
+    pub(super) const ALL: [Self; 18] = [
+        Self::None,
+        Self::NTP,
+        Self::DateTime,
+        Self::Display,
+        Self::DisplayHeader,
+        Self::UnhandledError,
+        Self::NotZoneRelay,
+        Self::GPIOFail,
+        Self::NoSupply,
+        Self::NotAllZonesAreOff,
+        Self::OpenCircuit,
+        Self::Short,
+        Self::NoClose,
+        Self::RestCurrent,
+        Self::ZoneWelded,
+        Self::MasterShort,
+        Self::Overcurrent,
+        Self::MasterWelded,
+    ];
 }
 
 impl From<EventBits> for ErrorFlag {
     fn from(value: EventBits) -> Self {
-        use ErrorFlag::*;
-        match value {
-            0x01 => NTP,
-            0x02 => DateTime,
-            0x04 => Display,
-            0x08 => DisplayHeader,
-            0x00 | _ => None, // Default case, can be adjusted as needed
-        }
+        Self::ALL
+            .into_iter()
+            .find(|flag| *flag as EventBits == value)
+            .unwrap_or(Self::None)
     }
 }
 
@@ -67,6 +101,19 @@ impl Display for ErrorFlag {
             DateTime => "DateTime",
             Display => "Display",
             DisplayHeader => "DisplayHeader",
+            UnhandledError => "UnhandledError",
+            NotZoneRelay => "NotZoneRelay",
+            GPIOFail => "GPIOFail",
+            NoSupply => "NoSupply",
+            NotAllZonesAreOff => "NotAllZonesAreOff",
+            OpenCircuit => "OpenCircuit",
+            Short => "Short",
+            NoClose => "NoClose",
+            RestCurrent => "RestCurrent",
+            ZoneWelded => "ZoneWelded",
+            MasterShort => "MasterShort",
+            Overcurrent => "Overcurrent",
+            MasterWelded => "MasterWelded",
         };
         write!(f, "{}", s)
     }

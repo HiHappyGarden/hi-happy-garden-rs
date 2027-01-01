@@ -299,13 +299,13 @@ Restano interni: Cyw43Led (WL_GPIO0) e InternalTemp (ADC4).
 Ogni zona ha un proprio stato di guasto. Le soglie sono configurabili; i valori di partenza
 vanno tarati sulle valvole reali.
 
-| Guasto | Condizione | Reazione |
-|---|---|---|
-| **Corto** | `OcFault` attivo, oppure corrente efficace > circa 1 A dopo lo spunto (finestra di 150–300 ms dall'accensione) | spegne la zona e K5, zona in guasto **bloccante**, si salta alla zona successiva |
-| **Circuito aperto** | zona accesa e corrente < circa 50 mA dopo lo spunto | avviso; l'irrigazione continua |
-| **Relè non chiude** | comando ON, feedback inattivo dopo l'antirimbalzo (circa 100 ms) | zona in guasto, si salta alla successiva |
-| **Relè incollato** | comando OFF, feedback ancora attivo, oppure corrente > soglia a riposo con nessuna zona accesa | **apre K5**, errore critico, irrigazione sospesa |
-| **24 V assente** | `SupplySense` sotto soglia | partenze sospese; nessuna zona in guasto |
+| Guasto | Condizione | Reazione | Livello di pericolo |
+|---|---|---|---|
+| **Corto** | `OcFault` attivo, oppure corrente efficace > circa 1 A dopo lo spunto (finestra di 150–300 ms dall'accensione) | spegne la zona e K5, zona in guasto **bloccante**, si salta alla zona successiva | `ZONE` (2) — `Short` |
+| **Circuito aperto** | zona accesa e corrente < circa 50 mA dopo lo spunto | avviso; l'irrigazione continua | `WARNING` (1) — `OpenCircuit` |
+| **Relè non chiude** | comando ON, feedback inattivo dopo l'antirimbalzo (circa 100 ms) | zona in guasto, si salta alla successiva | `ZONE` (2) — `NoClose` |
+| **Relè incollato** | comando OFF, feedback ancora attivo, oppure corrente > soglia a riposo con nessuna zona accesa | **apre K5**, errore critico, irrigazione sospesa | `SYSTEM` (3) — `ZoneWelded` / `RestCurrent` |
+| **24 V assente** | `SupplySense` sotto soglia | partenze sospese; nessuna zona in guasto | `SYSTEM` (3) — `NoSupply`: ritornato da `set_relay_state`, non salvato, nessun reset |
 
 Regole:
 
@@ -316,6 +316,31 @@ Regole:
 - Il controllo del relè incollato gira anche a riposo, a intervalli regolari.
 - L'avviso di circuito aperto deve tenere conto di MV, che passa dallo stesso sensore: va
   confrontato con la corrente misurata con solo K5 acceso.
+
+#### Livelli di criticità nel firmware
+
+I guasti sono un solo enum, `ZoneFault` (`main/src/traits/relays.rs`). Ogni valore è
+un solo bit, lo stesso di `ErrorFlag`; il livello di criticità non si ricava dal valore, lo
+assegna la tabella di `ZoneFault::level()`:
+
+| Livello | Guasti (valore) | Reazione |
+|---|---|---|
+| `WARNING` (1) | `OpenCircuit` (0x200) | avviso sulla zona, l'irrigazione continua; si aggiorna a ogni accensione |
+| `ZONE` (2) | `Short` (0x400), `NoClose` (0x800) | la zona è rifiutata fino al reset; le altre zone partono |
+| `SYSTEM` (3) | `RestCurrent` (0x1000), `ZoneWelded` (0x2000), `MasterShort` (0x4000), `Overcurrent` (0x8000), `MasterWelded` (0x10000) | ogni zona è rifiutata fino al reset, prima ancora di toccare K5 |
+
+- `WARNING` e `ZONE` sono salvati per zona, `SYSTEM` in un unico latch globale che conserva il
+  primo guasto. `Relays::fault(zone)` restituisce il guasto di sistema, se presente, altrimenti
+  quello della zona.
+- `ZoneWelded` non indica la zona incollata: la zona compare solo nel log.
+- `set_relay_state` ritorna anche valori che non vengono salvati e non chiedono un reset. Hanno
+  comunque un livello: `WARNING` per `UnhandledError` (0x10) e `NotAllZonesAreOff` (0x100),
+  `ZONE` per `NotZoneRelay` (0x20) e `GPIOFail` (0x40), `SYSTEM` per `NoSupply` (0x80).
+- `MasterShort` (corto di MV con solo K5) e `Overcurrent` (`OcFault` senza zone chiuse) non sono
+  nella tabella del §7: sono scelte del firmware, da confermare.
+- Reset manuale: `Relays::reset_zone(zone)` azzera il guasto della zona, ma un guasto `SYSTEM`
+  resta; `Relays::reset_faults()` azzera tutto. Pannello, comando AT e Home Assistant non le
+  chiamano ancora (`documents/todo.md`, punti 1a–1c).
 
 ### 7.1 Sequenze di comando e lettura dei segnali
 
@@ -364,7 +389,7 @@ volt** di DC bus.
 | # | Azione | Attesa | Verifica | Se fallisce |
 |---|---|---|---|---|
 | 0 | **Calibrazione dell'offset**, con tutti i relè aperti | campionamento di 100 ms | La media di `ValveCurrent` è l'offset (circa 2048); l'RMS attorno all'offset è circa 0 | RMS sopra circa 16 conteggi a riposo: **relè incollato**. Aprire K5, errore critico |
-| 1 | Controlli preliminari | – | `SupplySense` ≥ soglia, `OcFault` = 1, tutti i `RelayFbN` = 1 | 24 V assenti: partenza sospesa, nessuna zona in guasto. `OcFault` = 0: non partire |
+| 1 | Controlli preliminari | – | `SupplySense` ≥ soglia, `OcFault` = 1, tutti i `RelayFbN` = 1 | 24 V assenti: partenza sospesa, nessuna zona in guasto. `OcFault` = 0: non partire, errore critico |
 | 2 | **`RelayMaster` = 1** | circa 100 ms | Tutti i `RelayFbN` **ancora a 1** (K5 da solo non alimenta nessuna zona). Salvare la corrente RMS, che è solo quella di MV, come base per il controllo di circuito aperto | Un `RelayFbN` = 0: **zona N incollata**. `RelayMaster` = 0, errore critico, irrigazione sospesa |
 | 3 | **`Relay0` = 1** | circa 100 ms (antirimbalzo del feedback) | `RelayFb0` = **0**; gli altri `RelayFbN` = 1 | `RelayFb0` = 1: **il relè non chiude** (o il contatto è bruciato). `Relay0` = 0, zona in guasto, si passa alla successiva |
 | 4 | Fine dello spunto | 150–300 ms dal passo 3 | RMS della corrente, meno la base di MV, tra circa 16 e circa 328 conteggi | Oltre circa 328: **corto**. `Relay0` = 0 e `RelayMaster` = 0, guasto bloccante, si passa alla zona successiva. Sotto circa 16: **circuito aperto**, solo un avviso, l'irrigazione continua |
@@ -390,15 +415,46 @@ zona incollata viene rilevata al passo 1, mentre K5 alimenta ancora il bus.
 | **Relè incollato a riposo** **[proposta]** | Periodicamente, con tutto spento: corrente RMS circa 0 | Con K5 aperto un relè di zona incollato **non si vede dal feedback**, perché il bus non è alimentato: lo rileva il passo 2 dell'accensione |
 | **K5 incollato** **[proposta, opzionale]** | All'avvio, con K5 = 0: accendere una zona per circa 100 ms e verificare che il suo `RelayFbN` resti a 1 | `RelayFbN` = 0: K5 incollato. Il controllo apre per un attimo la valvola di quella zona |
 
-#### Stato del firmware (2026-12-02)
+#### Guasti per evento
 
-- `Relays::set_relay_state` (`main/src/drivers/relays.rs`) ignora il risultato della `write` e
-  restituisce `False` per `RelayMaster`.
-- `turn_off_all_relays` (`main/src/traits/relays.rs`), usata da `Relays::init`, non spegne
-  `RelayMaster`.
-- `Sprinkler::set_relay` (`main/src/apps/sprinkler.rs`) scrive direttamente sul GPIO della zona,
-  senza passare da `Relays`, e non comanda mai K5: sullo shield nessuna zona riceverebbe
-  tensione.
+| Evento | Costante | Cosa succede |
+|---|---|---|
+| Corrente a riposo con tutti i relè aperti (accensione, passo 0) | `RestCurrent` | K5 aperto, tutte le zone bloccate fino al reset |
+| 24 V assenti (accensione, passo 1) | `NoSupply` | partenza sospesa; ritornato, non salvato: nessun reset quando i 24 V tornano |
+| `OcFault` = 0 a riposo (accensione, passo 1) | `Overcurrent` | partenza rifiutata, tutte le zone bloccate fino al reset |
+| Zona viva senza comando con K5 chiuso (accensione, passi 2–3; spegnimento, passo 1) | `ZoneWelded` | K5 aperto, tutte le zone bloccate fino al reset |
+| `OcFault` = 0 con solo K5 acceso (accensione, passo 2) | `MasterShort` | K5 aperto, tutte le zone bloccate fino al reset |
+| Feedback della zona inattivo dopo il comando ON (accensione, passo 3) | `NoClose` | zona bloccata fino al reset, si passa alla successiva |
+| `OcFault` = 0 o corrente > 1 A con la zona accesa (accensione, passi 3–4; ISR) | `Short` | zona e K5 aperti, zona bloccata fino al reset, si passa alla successiva |
+| Corrente < 50 mA con la zona accesa (accensione, passo 4) | `OpenCircuit` | solo avviso, l'irrigazione continua |
+| `OcFault` scattato con nessuna zona chiusa (ISR) | `Overcurrent` | K5 aperto, tutte le zone bloccate fino al reset |
+| Zona viva con K5 comandato aperto (accensione, passo 1): incollati sia K5 sia il relè della zona | `MasterWelded` | K5 incollato: nessun modo di togliere tensione alle valvole, tutte le zone bloccate fino al reset |
+| Corrente dopo l'apertura di K5 (spegnimento, passo 2b) | `MasterWelded` | K5 incollato: nessun modo di togliere tensione alle valvole, tutte le zone bloccate fino al reset |
+
+#### Stato del firmware (2026-12-23)
+
+Branch `feat/relay_feedback`, lavoro in corso.
+
+- **Fatto:**
+  - `Relays::set_relay_state` (`main/src/drivers/relays.rs`) accetta solo i relè di zona
+    (`NotZoneRelay` per il resto) e ritorna `Result<(), ZoneFault>`. K5 è comandato solo da `Relays`.
+  - Prima di toccare K5 rifiuta l'accensione di una zona con un guasto di livello ≥ `ZONE`.
+  - L'accensione (`set_state_true`) segue i passi 0–4 del §7.1. Lo spegnimento
+    (`set_state_false`) segue i passi 1 e 2b.
+  - Logica di feedback scelta da `FaultBackEnabled` (GP5, pull-down): basso = attiva; alto = nessun
+    controllo del §7 e K5 mai comandato.
+  - ISR su `OcFault`: apre K5 direttamente (`open_master_from_isr`) e alza `Overcurrent` in
+    `RelaySignal`. `settle_trip()` lo attribuisce alla zona chiusa (`Short`); senza zone chiuse
+    resta un guasto di sistema.
+  - Stato in `RelaySignal`: i bit `relay` sono i relè comandati chiusi (K5 compreso), i guasti
+    sono salvati per zona, più quelli senza zona. `reset_zone()` e `reset_faults()` non toccano
+    i bit dei relè.
+  - K5 si apre allo spegnimento dell'ultima zona chiusa (passo 2a).
+  - `turn_off_all_relays` spegne le 4 zone tramite `set_relay_state`. `Sprinkler::switch_relay`
+    passa da `Relays::set_relay_state`.
+- **Da fare (TODO nel codice):**
+  - Molti ritorni sono ancora `UnhandledError` invece del guasto o di `GPIOFail`.
+  - Passo 5 (controllo durante l'irrigazione) non implementato.
 - `RelayFb*` e `OcFault` sono configurati `NoPull` perché il pull-up è sullo shield. Sulla scheda
   di sviluppo (modulo relè, senza shield) questi pin restano flottanti e leggono valori casuali:
   per lavorarci prima dello shield va abilitato il pull-up interno.

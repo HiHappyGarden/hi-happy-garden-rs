@@ -31,7 +31,7 @@ use alloc::collections::BTreeSet;
 use alloc::format;
 
 use osal_rs::os::ToTick;
-use osal_rs::os::{System, SystemFn};
+use osal_rs::os::{EventGroup, System, SystemFn};
 use osal_rs::os::types::EventBits;
 use osal_rs::utils::{Error, Result};
 
@@ -40,49 +40,24 @@ use super::error::{ErrorFlag, ErrorSignal};
 use super::status::{StatusFlag, StatusSignal};
 use crate::set_app_error;
 use crate::tests::{TestStats, run_tests, test_assert, test_assert_eq};
+use crate::traits::relays::ZoneFault;
 use crate::traits::rx_tx::Source;
 use crate::traits::signal::Signal;
 
 const TAG: &str = "SignalsTests";
 
-const STATUS_FLAGS: [StatusFlag; 17] = [
-    StatusFlag::None,
-    StatusFlag::Startup,
-    StatusFlag::EnableSystemHandler,
-    StatusFlag::EnableSession,
-    StatusFlag::EnableParser,
-    StatusFlag::EnableDisplay,
-    StatusFlag::CheckConfig,
-    StatusFlag::EnableWifi,
-    StatusFlag::Ready,
-    StatusFlag::WifiReady,
-    StatusFlag::Error,
-    StatusFlag::Reset,
-    StatusFlag::NtpError,
-    StatusFlag::SystemCmd,
-    StatusFlag::MqttCmd,
-    StatusFlag::UartCmd,
-    StatusFlag::UserLogged,
-];
-
-const ERROR_FLAGS: [ErrorFlag; 5] = [
-    ErrorFlag::None,
-    ErrorFlag::NTP,
-    ErrorFlag::DateTime,
-    ErrorFlag::Display,
-    ErrorFlag::DisplayHeader,
-];
-
 fn test_status_flags() -> Result<()> {
     let mut names = BTreeSet::new();
     let mut mask: EventBits = 0;
-    for flag in STATUS_FLAGS {
+    for flag in StatusFlag::ALL {
         let bits = EventBits::from(flag);
         test_assert_eq!(StatusFlag::from(bits), flag);
         test_assert!(mask & bits == 0, "{flag:?} overlaps another flag");
         mask |= bits;
         test_assert!(names.insert(format!("{}", flag.as_str().as_str())), "duplicated name {flag:?}");
     }
+    // The top 8 bits of an event group are reserved to the kernel
+    test_assert!(mask & !EventGroup::MAX_MASK == 0, "0x{mask:x} exceeds the event group");
     test_assert_eq!(StatusFlag::from(0x8000_0000), StatusFlag::None);
     test_assert_eq!(StatusFlag::from(&Source::Uart), StatusFlag::UartCmd);
     test_assert_eq!(StatusFlag::from(&Source::Mqtt), StatusFlag::MqttCmd);
@@ -98,36 +73,53 @@ fn test_status_check_signal() -> Result<()> {
 }
 
 fn test_error_flags() -> Result<()> {
-    for flag in ERROR_FLAGS {
-        test_assert_eq!(ErrorFlag::from(EventBits::from(flag)), flag);
+    let mut mask: EventBits = 0;
+    for flag in ErrorFlag::ALL {
+        let bits = EventBits::from(flag);
+        test_assert_eq!(ErrorFlag::from(bits), flag);
+        test_assert!(mask & bits == 0, "{flag:?} overlaps another flag");
+        mask |= bits;
         test_assert!(!format!("{flag}").is_empty());
     }
+    test_assert_eq!(ErrorFlag::from(0x8000_0000), ErrorFlag::None);
+    Ok(())
+}
+
+fn test_error_flags_match_zone_faults() -> Result<()> {
+    // The relay faults are reported on the error signal with their own value
+    let pairs = [
+        (ErrorFlag::UnhandledError, ZoneFault::UnhandledError),
+        (ErrorFlag::NotZoneRelay, ZoneFault::NotZoneRelay),
+        (ErrorFlag::GPIOFail, ZoneFault::GPIOFail),
+        (ErrorFlag::NoSupply, ZoneFault::NoSupply),
+        (ErrorFlag::NotAllZonesAreOff, ZoneFault::NotAllZonesAreOff),
+        (ErrorFlag::OpenCircuit, ZoneFault::OpenCircuit),
+        (ErrorFlag::Short, ZoneFault::Short),
+        (ErrorFlag::NoClose, ZoneFault::NoClose),
+        (ErrorFlag::RestCurrent, ZoneFault::RestCurrent),
+        (ErrorFlag::ZoneWelded, ZoneFault::ZoneWelded),
+        (ErrorFlag::MasterShort, ZoneFault::MasterShort),
+        (ErrorFlag::Overcurrent, ZoneFault::Overcurrent),
+        (ErrorFlag::MasterWelded, ZoneFault::MasterWelded),
+    ];
+    for (flag, fault) in pairs {
+        test_assert_eq!(EventBits::from(flag), fault as EventBits);
+        test_assert_eq!(ErrorFlag::from(fault as EventBits), flag);
+        test_assert_eq!(ZoneFault::decode(fault as usize), Some(fault));
+    }
+    // 0 is no fault, and a value is never truncated to a shorter one
+    test_assert_eq!(ZoneFault::decode(0), None);
+    test_assert_eq!(ZoneFault::decode(0x8000_0000), None);
     Ok(())
 }
 
 fn test_display_flags() -> Result<()> {
     // The wifi quality values share bits on purpose (a 3-bit field), they
     // only have to decode back to themselves
-    let flags = [
-        DisplayFlag::ButtonPressed,
-        DisplayFlag::ButtonReleased,
-        DisplayFlag::EncoderButtonPressed,
-        DisplayFlag::EncoderButtonReleased,
-        DisplayFlag::EncoderRotatedClockwise,
-        DisplayFlag::EncoderRotatedCounterClockwise,
-        DisplayFlag::WifiStatusUnknown,
-        DisplayFlag::WifiStatusExcellent,
-        DisplayFlag::WifiStatusGood,
-        DisplayFlag::WifiStatusFair,
-        DisplayFlag::WifiStatusWeak,
-        DisplayFlag::WifiStatusNoSignal,
-        DisplayFlag::Sleep,
-        DisplayFlag::DrawInternal,
-        DisplayFlag::Draw,
-    ];
-    for flag in flags {
+    for flag in DisplayFlag::ALL {
         test_assert_eq!(DisplayFlag::from(EventBits::from(flag)), flag);
     }
+    test_assert_eq!(DisplayFlag::from(0x8000_0000), DisplayFlag::None);
     Ok(())
 }
 
@@ -205,6 +197,7 @@ pub(in crate::apps) fn run_all_tests(stats: &mut TestStats) {
         test_status_flags,
         test_status_check_signal,
         test_error_flags,
+        test_error_flags_match_zone_faults,
         test_display_flags,
         test_display_flag_check_signal,
         test_status_signal_set_clear,

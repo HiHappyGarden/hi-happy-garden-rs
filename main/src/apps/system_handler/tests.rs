@@ -33,7 +33,7 @@ use crate::apps::parser::Parser;
 use crate::apps::signals::error::ErrorSignal;
 use crate::apps::signals::status::StatusSignal;
 use crate::apps::test_helpers::{at_body, at_error, logged};
-use crate::drivers::error::HardwareErrorSignal;
+use crate::drivers::signals::error::HardwareErrorSignal;
 use crate::tests::{TestStats, run_tests, test_assert_eq};
 use crate::traits::signal::Signal;
 

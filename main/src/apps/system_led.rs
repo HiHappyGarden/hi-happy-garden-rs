@@ -24,6 +24,7 @@ use core::time::Duration;
 use osal_rs::log_info;
 use osal_rs::os::{System, Thread, ThreadFn};
 use osal_rs::os::types::{EventBits, StackType};
+use osal_rs::utils::Result;
 
 use crate::apps::sprinkler::DISBURSEMENT_MASK;
 use crate::drivers::platform::ThreadPriority;
@@ -62,6 +63,14 @@ const TICK_INTERVAL_MS: u16 = 100;
 static TIMER: AtomicU16 = AtomicU16::new(0);
 static BLINK: AtomicBool = AtomicBool::new(false);
 
+/// Status bits of a relay fault, master and system ones included: the LED blinks red.
+const ERROR_ZONE_MASK: EventBits = ErrorZoneMaster as EventBits
+                | ErrorZoneRelay0 as EventBits
+                | ErrorZoneRelay1 as EventBits
+                | ErrorZoneRelay2 as EventBits
+                | ErrorZoneRelay3 as EventBits
+                | ErrorZoneSystem as EventBits;
+
 const COLOR_RED: Color = Color::new(255, 0, 0);
 const COLOR_ORANGE: Color = Color::new(255, 165, 0);
 const COLOR_GREEN: Color = Color::new(0, 255, 0);
@@ -75,8 +84,8 @@ const COLOR_OFF: Color = Color::new(0, 0, 0);
 
 
  impl Initializable for SystemLed {
-    fn init(&mut self) -> osal_rs::utils::Result<()> {
-        log_info!(APP_TAG, "Init app display");
+    fn init(&mut self) -> Result<()> {
+        log_info!(APP_TAG, "Init system led");
 
         self.thread = self.thread.spawn_simple( move || {
 
@@ -92,7 +101,7 @@ const COLOR_OFF: Color = Color::new(0, 0, 0);
                 let system_ready = Ready.check_signal(status);
                 let wifi_ready = config_shared!().get_wifi_config().is_enabled() 
                                         && (WifiReady.check_signal(status) || NtpError.check_signal(status));
-                let error = Error.check_signal(status);
+                let error = Error.check_signal(status) || status & ERROR_ZONE_MASK != 0;
 
 
                 let disbursement_permitted = match (system_ready, wifi_ready, disbursement_active, error) {

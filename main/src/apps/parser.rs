@@ -311,7 +311,7 @@ impl Parser {
     }
 
     #[inline]
-    pub(super) fn shared() -> Self {
+    pub(super) fn new() -> Self {
         Self (Thread::new_with_to_priority(THREAD_NAME, STACK_SIZE, ThreadPriority::Normal))
     }
 

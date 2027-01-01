@@ -32,7 +32,8 @@ with `\r\n`:
 |---|---|
 | Success with a payload | `+XXX: <payload>` |
 | Success with no payload | `+XXX: OK` |
-| `AtError::Unhandled("<msg>")` | `+XXX: <msg>` (e.g. `+CNF: serial max len 16`) |
+| `AtError::Unhandled("<msg>")` | `+XXX: <msg>` (e.g. `+CNF: serial max len 16`); `+XXX: OK` if `<msg>` is empty |
+| `AtError::UnhandledOwned(<msg>)` | `+XXX: <msg>`; `+XXX: KO` if `<msg>` is empty |
 | `AtError::InvalidArgs` / `NotSupported` / any other error | `+XXX: KO` |
 | Unknown command | `KO` |
 
@@ -297,9 +298,12 @@ insert/delete: the 4 schedules always exist and are edited in place.
 <idx>,<minute>,<hour>,<days>,<month>,<description>,[<zone>, <zone>, <zone>, <zone>]
 ```
 
-Each `<zone>` is either `Relay N=<minutes>` or `None`. The values are the raw stored
-ones (minute/hour are `+1`, see below); the description is not quoted. After a commit
-(or at boot) the buffer is empty and the response shows index `0` with a blank schedule.
+Each `<zone>` is `Zone N=<minutes>`, where `Zone N` is the relay label (1-based:
+`Zone 1` = relay `0`, … `Zone 4` = relay `3`) and `<minutes>` is `0` when that slot is not
+enabled. The values are the raw stored ones (minute/hour are `+1`, see below); the
+description is not quoted. After a commit (or at boot) the buffer is empty and the
+response shows index `0` with a blank schedule, e.g.
+`0,0,0,0,0,,[Zone 1=0, Zone 2=0, Zone 3=0, Zone 4=0]`.
 
 ### Fields
 
@@ -351,10 +355,14 @@ AT+SCH=<idx>,zn,<zone_relay>,<minutes>
 - `minutes` (required, `u8`): watering time in minutes for that relay within this
   schedule; `0` effectively disables the zone for this schedule.
 
-The zone is looked up by `zone_relay` among the schedule's already-assigned zones; if
-found its minutes are updated in place, otherwise it is written into the first free slot
-(up to 4 zones per schedule). Zones cannot be removed from a schedule once assigned; set
-their minutes to `0` instead.
+Every schedule has 4 zone slots, initially one per relay (`0-3`) with `0` minutes. The
+slot holding `zone_relay` is updated in place; if no slot holds it, the first slot with
+`0` minutes is overwritten; if there is none, `KO`. Zones are never removed: set their
+minutes to `0` to disable them.
+
+When the schedule runs, zones with `0` minutes or whose zone is not active (zone status,
+set from the display, see [`AT+SPK`](#atspk--manual-watering)) are skipped; the others
+are queued by ascending zone `weight` and watered one at a time.
 
 ### Example
 
@@ -437,6 +445,66 @@ AT+ZN=0,sv
 
 ---
 
+## AT+SPK — Manual watering
+
+Module: `main/src/apps/sprinkler.rs` (`SprinklerController`)
+
+| Form | Description |
+|---|---|
+| `AT+SPK` | Not supported. |
+| `AT+SPK?` | Returns the relay (`0-3`) currently watering, or `-1` if none. |
+| `AT+SPK=?` | Returns the syntax: `st,<value>,<minutes> \| sp` |
+| `AT+SPK=st,<zone_relay>,<minutes>` | Starts manual watering of a zone. **Requires login.** |
+| `AT+SPK=sp` | Forced stop of all watering. **Requires login.** |
+
+Verb legend: `st` = start, `sp` = stop.
+
+### `AT+SPK?`
+
+The value comes from the `DisbursementZoneRelay0-3` status flags: `0-3` if exactly one is
+set, otherwise `-1`. `-1` can also show up for an instant while one zone hands over to
+the next. The payload ends with its own `\r\n`, so the response is followed by an empty
+line.
+
+### `AT+SPK=st,<zone_relay>,<minutes>`
+
+- `zone_relay` (required, `0-3`): the zone/relay to water.
+- `minutes` (required, `u8`): watering time. `0` returns `OK` and does nothing.
+
+The zone must be **active** (zone status `ACTIVE`). The zone status cannot be set via AT:
+it is set from the zone detail screen on the display. For an inactive zone the command
+returns `KO`, and nothing is queued.
+
+The request goes into the same FIFO as the schedules. If other zones are already
+watering it waits for them, and only one valve is open at a time. If a relay refuses to
+open (relay fault, or no 24 V), that zone is skipped and the next one in the FIFO starts.
+
+### `AT+SPK=sp`
+
+Raises `StatusFlag::DisbursementForcedStop`. The sprinkler thread then closes all 4
+relays, drops the running zone and every queued zone (manual or scheduled), and clears
+the flag. The command waits up to 3 s for that and returns `OK`. If the flag is not
+cleared in time, it returns `+SPK: stop not acknowledged`.
+
+A schedule stopped this way stays in `RUN` and does not restart until its time window is
+over.
+
+Example:
+```
+# Login
+AT+SESS=i,admin@hhg.local,mysecretpassword
+AT+SESS
+
+# Water relay 2 for 5 minutes
+AT+SPK=st,2,5
+AT+SPK?
+
+# Stop everything
+AT+SPK=sp
+```
+
+---
+
 ## Command summary
 
 | Command | Module | Exec | Query | Test | Set |
@@ -450,5 +518,6 @@ AT+ZN=0,sv
 | `AT+SYS` | SystemHandler | – | ✓ | ✓ | `rs`, `fr`, `hwe`, `e`, `s` 🔒 |
 | `AT+SCH` | ScheduleController | commit 🔒 | staged | ✓ | `mi`…`st`, `zn`, `sv` 🔒 |
 | `AT+ZN` | ZoneController | commit 🔒 | ✓ 🔒 | ✓ | `wt`, `ds`, `sv` 🔒 |
+| `AT+SPK` | SprinklerController | – | ✓ | ✓ | `st`, `sp` 🔒 |
 
 🔒 = requires login.

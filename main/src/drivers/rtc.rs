@@ -36,7 +36,7 @@ static MUTEX: OnceBox<RawMutex> = OnceBox::new();
 
 #[inline]
 fn lock() -> RawMutexGuard<RawMutex> {
-    RawMutexGuard::acquire(MUTEX.get_or_try_init(RawMutex::new).expect("Failed to create RTC mutex"))
+    RawMutexGuard::acquire(MUTEX.get_or_try_init(RawMutex::new).expect("Failed to create RTC mutex")).expect("Failed to lock RTC mutex")
 }
 
 #[derive(Clone, Debug)]

@@ -75,6 +75,15 @@ fn test_input_pin_map() -> Result<()> {
         test_assert_eq!(gpio.read(&peripheral)?, 0, "{peripheral:?} not released");
         System::delay_with_to_tick(Duration::from_millis(10));
     }
+
+    // Pull-down: left free it reads low, the board with the shield
+    let pin = board::FAULT_BACK_ENABLED;
+    test_assert_eq!(gpio.read(&GpioPeripheral::FaultBackEnabled)?, 0, "FaultBackEnabled not low while floating");
+    gpio::drive_input(pin, Some(true));
+    let high = gpio.read(&GpioPeripheral::FaultBackEnabled)?;
+    gpio::drive_input(pin, None);
+    test_assert_eq!(high, 1, "FaultBackEnabled not on GPIO {pin}");
+    test_assert_eq!(gpio.read(&GpioPeripheral::FaultBackEnabled)?, 0, "FaultBackEnabled not released");
     Ok(())
 }
 
@@ -82,9 +91,9 @@ fn test_output_pin_map() -> Result<()> {
     let relays = Relays::shared();
     let peripherals = [GpioPeripheral::Relay0, GpioPeripheral::Relay1, GpioPeripheral::Relay2, GpioPeripheral::Relay3];
     for (peripheral, pin) in peripherals.into_iter().zip(board::RELAYS) {
-        test_assert_eq!(relays.set_relay_state(peripheral, true), OsalRsBool::True);
+        test_assert_eq!(relays.set_relay_state(peripheral, true), Ok(()));
         let on = gpio::output_level(pin);
-        relays.set_relay_state(peripheral, false);
+        let _ = relays.set_relay_state(peripheral, false);
         test_assert_eq!(on, Some(true), "{peripheral:?} not on GPIO {pin}");
         test_assert_eq!(gpio::output_level(pin), Some(false));
     }
@@ -296,7 +305,12 @@ fn test_control_commands() -> Result<()> {
     test_assert_eq!(Gpio::shared().read(&GpioPeripheral::SupplySense)?, 3_200);
     ok("fb 1 dead")?;
     ok("valve 10")?;
+    test_assert!(ok("status")?.contains("relay fb   enabled\n"));
+    ok("gpio 5 high")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::FaultBackEnabled)?, 1);
+    test_assert!(ok("status")?.contains("relay fb   DISABLED (GPIO 5 high) forced"));
     ok("shield reset")?;
+    test_assert_eq!(Gpio::shared().read(&GpioPeripheral::FaultBackEnabled)?, 0, "shield reset left the relay feedback logic pin driven");
     test_assert!(ok("status")?.contains("loads      master:300"));
     test_assert!(!ok("status")?.contains("forced"));
     test_assert!(!ok("status")?.contains('!'));

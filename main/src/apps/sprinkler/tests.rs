@@ -54,6 +54,12 @@ use crate::traits::signal::Signal;
 
 const TAG: &str = "SprinklerTests";
 
+/// Longest forced stop: up to one `SLEEP_PERIOD` before the thread sees the
+/// request, then about 300 ms per relay (feedback debounce, K5 debounce and
+/// current window of `Relays`), with margin. Shorter, a test would post its
+/// zones while the thread is still dropping the queued ones.
+const FORCED_STOP_TIMEOUT: Duration = Duration::from_millis(5_000);
+
 /// A valid local time, with the weekday computed from the date.
 fn at(year: i32, month: u8, mday: u8, hour: u8, minute: u8) -> Result<DateTime> {
     DateTime::from_timestamp(DateTime::new(year, month, 0, mday, hour, minute, 0)?.to_timestamp())
@@ -68,7 +74,7 @@ fn disbursement_in_progress() -> bool {
 fn clear_disbursement() {
     StatusSignal::set(StatusFlag::DisbursementForcedStop as EventBits);
     let stop = StatusFlag::DisbursementForcedStop as EventBits;
-    if !wait_until(Duration::from_millis(1_500), || StatusSignal::get() & stop == 0) {
+    if !wait_until(FORCED_STOP_TIMEOUT, || StatusSignal::get() & stop == 0) {
         // thread not answering: at least leave the flags clean
         StatusSignal::clear(stop | DISBURSEMENT_MASK);
     }
@@ -439,7 +445,7 @@ fn test_forced_stop() -> Result<()> {
         StatusSignal::set(StatusFlag::DisbursementForcedStop as EventBits);
 
         let stop = StatusFlag::DisbursementForcedStop as EventBits;
-        test_assert!(wait_until(Duration::from_millis(1_500), || StatusSignal::get() & stop == 0),
+        test_assert!(wait_until(FORCED_STOP_TIMEOUT, || StatusSignal::get() & stop == 0),
             "forced stop never acknowledged");
         test_assert!(!disbursement_in_progress(), "relays still open after forced stop");
 

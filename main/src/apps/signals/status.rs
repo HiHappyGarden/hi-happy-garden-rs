@@ -30,57 +30,68 @@ use crate::{define_signal, traits::rx_tx::Source};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::apps) enum StatusFlag {
     None = 0x00,
-    Startup = 0x01,
-    EnableSystemHandler = 0x02,
-    EnableSession = 0x04,
-    EnableParser = 0x08,
-    EnableDisplay = 0x10,
-    CheckConfig = 0x20,
-    EnableWifi = 0x40,
-    Ready = 0x80,
-    WifiReady = 0x01_00,
-    Error = 0x02_00,
-    Reset = 0x04_00,
-    NtpError = 0x08_00,
-    DisbursementZoneRelay0 = 0x10_00,
-    DisbursementZoneRelay1 = 0x20_00,
-    DisbursementZoneRelay2 = 0x40_00,
-    DisbursementZoneRelay3 = 0x80_00,
+    CheckConfig = 0x01,
+    EnableWifi = 0x02,
+    Ready = 0x04,
+    WifiReady = 0x08,
+    Error = 0x10,
+    Reset = 0x20,
+    NtpError = 0x40,
+    DisbursementZoneRelay0 = 0x80,
+    DisbursementZoneRelay1 = 0x01_00,
+    DisbursementZoneRelay2 = 0x02_00,
+    DisbursementZoneRelay3 = 0x04_00,
+    ErrorZoneMaster = 0x08_00,
+    ErrorZoneRelay0 = 0x10_00,
+    ErrorZoneRelay1 = 0x20_00,
+    ErrorZoneRelay2 = 0x40_00,
+    ErrorZoneRelay3 = 0x80_00,
     DisbursementForcedStop = 0x01_00_00,
+    /// Relay fault of level `ZoneFault::SYSTEM`: every zone is refused.
+    /// Not `Error`, which is the state of the main FSM
+    ErrorZoneSystem = 0x02_00_00,
+    // free: 0x04_00_00, 0x08_00_00
     SystemCmd = 0x00_10_00_00,
     MqttCmd = 0x00_20_00_00,
     UartCmd = 0x00_40_00_00,
     UserLogged = 0x00_80_00_00,
 }
 
+impl StatusFlag {
+
+    pub(super) const ALL: [Self; 23] = [
+        Self::None,
+        Self::CheckConfig,
+        Self::EnableWifi,
+        Self::Ready,
+        Self::WifiReady,
+        Self::Error,
+        Self::Reset,
+        Self::NtpError,
+        Self::DisbursementZoneRelay0,
+        Self::DisbursementZoneRelay1,
+        Self::DisbursementZoneRelay2,
+        Self::DisbursementZoneRelay3,
+        Self::ErrorZoneMaster,
+        Self::ErrorZoneRelay0,
+        Self::ErrorZoneRelay1,
+        Self::ErrorZoneRelay2,
+        Self::ErrorZoneRelay3,
+        Self::DisbursementForcedStop,
+        Self::ErrorZoneSystem,
+        Self::SystemCmd,
+        Self::MqttCmd,
+        Self::UartCmd,
+        Self::UserLogged,
+    ];
+}
+
 impl From<EventBits> for StatusFlag {
     fn from(value: EventBits) -> Self {
-        use StatusFlag::*;
-        match value {
-            0x00 => None,
-            0x01 => Startup,
-            0x02 => EnableSystemHandler,
-            0x04 => EnableSession,
-            0x08 => EnableParser,
-            0x10 => EnableDisplay,
-            0x20 => CheckConfig,
-            0x40 => EnableWifi,
-            0x80 => Ready,
-            0x01_00 => WifiReady,
-            0x02_00 => Error,
-            0x04_00 => Reset,
-            0x08_00 => NtpError,
-            0x10_00 => DisbursementZoneRelay0,
-            0x20_00 => DisbursementZoneRelay1,
-            0x40_00 => DisbursementZoneRelay2,
-            0x80_00 => DisbursementZoneRelay3,
-            0x01_00_00 => DisbursementForcedStop,
-            0x00_10_00_00 => SystemCmd,
-            0x00_20_00_00 => MqttCmd,
-            0x00_40_00_00 => UartCmd, 
-            0x00_80_00_00 => UserLogged,
-            _ => None, // Default case, can be adjusted as needed
-        }
+        Self::ALL
+            .into_iter()
+            .find(|flag| *flag as EventBits == value)
+            .unwrap_or(Self::None)
     }
 }
 
@@ -106,11 +117,6 @@ impl StatusFlag {
         use StatusFlag::*;
         match self {
             None => Bytes::from("None"),
-            Startup => Bytes::from("Startup"),
-            EnableSystemHandler => Bytes::from("EnableSystemHandler"),
-            EnableSession => Bytes::from("EnableSession"),
-            EnableParser => Bytes::from("EnableParser"),
-            EnableDisplay => Bytes::from("EnableDisplay"),
             CheckConfig => Bytes::from("CheckConfig"),
             EnableWifi => Bytes::from("EnableWifi"),
             Ready => Bytes::from("Ready"),
@@ -122,7 +128,13 @@ impl StatusFlag {
             DisbursementZoneRelay1 => Bytes::from("DisbursementZoneRelay1"),
             DisbursementZoneRelay2 => Bytes::from("DisbursementZoneRelay2"),
             DisbursementZoneRelay3 => Bytes::from("DisbursementZoneRelay3"),
+            ErrorZoneMaster => Bytes::from("ErrorZoneMaster"),
+            ErrorZoneRelay0 => Bytes::from("ErrorZoneRelay0"),
+            ErrorZoneRelay1 => Bytes::from("ErrorZoneRelay1"),
+            ErrorZoneRelay2 => Bytes::from("ErrorZoneRelay2"),
+            ErrorZoneRelay3 => Bytes::from("ErrorZoneRelay3"),
             DisbursementForcedStop => Bytes::from("DisbursementForcedStop"),
+            ErrorZoneSystem => Bytes::from("ErrorZoneSystem"),
             SystemCmd => Bytes::from("SystemCmd"),
             MqttCmd => Bytes::from("MqttCmd"),
             UartCmd => Bytes::from("UartCmd"),

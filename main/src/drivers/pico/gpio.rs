@@ -29,7 +29,7 @@ use crate::drivers::pico::ffi::{GPIO_IN, GPIO_OUT, gpio_function_type, hhg_adc_i
 use crate::drivers::gpio::{GpioFn, GpioConfig, GpioInputType, InterruptCallback, InterruptConfig, InterruptType::{self, *}, GpioType};
 use GpioPeripheral::*;
 
-pub(crate) const GPIO_CONFIG_SIZE: usize = 21;
+pub(crate) const GPIO_CONFIG_SIZE: usize = 22;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum GpioPeripheral {
@@ -54,7 +54,8 @@ pub(crate) enum GpioPeripheral {
     RelayFb3,
     ValveCurrent,
     OcFault,
-    SupplySense
+    SupplySense,
+    FaultBackEnabled
 }
  
 impl AsSyncStr for GpioPeripheral {
@@ -82,6 +83,7 @@ impl AsSyncStr for GpioPeripheral {
             ValveCurrent => "ValveCurrent",
             OcFault => "OcFault",
             SupplySense => "SupplySense",
+            FaultBackEnabled => "FaultBackEnabled"
         }
     }
 }
@@ -113,6 +115,7 @@ impl FromStr for GpioPeripheral {
             "ValveCurrent" => Ok(ValveCurrent),
             "OcFault" => Ok(OcFault),
             "SupplySense" => Ok(SupplySense),
+            "FaultBackEnabled" => Ok(FaultBackEnabled),
             _ => Err(Error::NotFound)
         }
     }
@@ -141,6 +144,7 @@ pub(in crate::drivers) static mut GPIO_CONFIGS: GpioConfigs<'static, GPIO_CONFIG
         Some(GpioConfig::new(&ValveCurrent, GpioType::InputAnalog(None, 26, 0, 0))),
         Some(GpioConfig::new(&OcFault, GpioType::Input(None, 27, GpioInputType::NoPull, 0))),
         Some(GpioConfig::new(&SupplySense, GpioType::InputAnalog(None, 28, 2, 0))),
+        Some(GpioConfig::new(&FaultBackEnabled, GpioType::Input(None, 5, GpioInputType::PullDown, 0))),
 ]);
 
 

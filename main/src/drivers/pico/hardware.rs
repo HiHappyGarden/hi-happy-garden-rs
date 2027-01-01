@@ -29,13 +29,14 @@ use osal_rs::utils::{Error, Result};
 use crate::drivers::button::Button;
 use crate::drivers::date_time::DateTime;
 use crate::drivers::encoder::Encoder;
-use crate::drivers::error::{HardwareErrorSignal, HardwareErrorFlag};
+use crate::drivers::signals::error::{HardwareErrorSignal, HardwareErrorFlag};
 use crate::drivers::filesystem::{Filesystem, FsStat};
 use crate::drivers::i2c::I2C;
 use crate::drivers::pico::ffi::{hhg_get_unique_id, hhg_system_reset};
 use crate::drivers::relays::Relays;
 use crate::drivers::rgb_led::RgbLed;
 use crate::drivers::rtc::RTC;
+use crate::drivers::signals::relay::new_relay_signal;
 use crate::drivers::uart::Uart;
 use crate::drivers::gpio::Gpio;
 use crate::drivers::platform::{GpioPeripheral, I2C_BAUDRATE, I2C0_INSTANCE, I2C1_INSTANCE, LCDDisplay};
@@ -116,6 +117,7 @@ impl Initializable for Hardware {
         log_info!(APP_TAG, "Init hardware");
 
         HardwareErrorSignal::init()?;
+        new_relay_signal()?;
 
         set_hardware_error!(self.wifi.init(), HardwareErrorFlag::Wifi);
 
