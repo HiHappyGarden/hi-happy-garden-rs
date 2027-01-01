@@ -605,6 +605,10 @@ c'è un'interferenza.
 | Piastra di fondo | Gewiss **GW44616**, lamiera zincata | 230 × 170 × 1,5 mm, sulle torrette della scatola con le viti autofilettanti in dotazione; vi si forano i 4 fori dello shield (142 × 102 mm, Ø3,2) |
 | Distanziali | 4 × esagonale M3 × 10 mm F/F | lo shield sta 10 mm sopra la piastra |
 | Pulsante Btn (GP18) | ONPOW **GQ16F-10/J/S**, acciaio inox, 1NO momentaneo | foro Ø16 mm, M16×1, ghiera Ø18 mm sporgente 1,5 mm, 17,5 mm dietro il pannello, pannello fino a 6 mm; IP65, IK08 |
+| Display | modulo OLED 1,3" **SH1106** 128 × 64 I2C, 4 pin | dietro il coperchio; finestra 32 × 20 mm; 4 viti M2,5 × 10 svasate, distanziali da 3 mm e dadi |
+| Vetrino | policarbonato trasparente 50 × 48 × 2 mm | incollato all'esterno: sigilla la finestra e copre le teste delle viti |
+| Encoder | Bourns **PEC11R-4220F-S0012** con pulsante | foro Ø7,3 mm, boccola M7×0,75 con dado e rondella in dotazione, albero Ø6 mm; manopola Ø20 mm; **solo IP40** |
+| LED RGB | 5 mm tondo, catodo comune, 4 reofori | foro Ø5,2 mm; inserito da dentro fino al collarino (Ø5,8 mm), fissato e sigillato con silicone neutro |
 | Pressacavi | M20 (valvole) e M16 (24 VAC) | nella parete inferiore, davanti a J2 e J1; fori da Ø20,5 e Ø16,5 mm da confermare sul datasheet del pressacavo |
 
 - **Costo (prezzi online di gennaio 2027, IVA inclusa dove indicata):** scatola circa 17–24 €,
@@ -618,18 +622,27 @@ c'è un'interferenza.
 - **Orientamento:** a parete, con i pressacavi in basso. Lo shield è ruotato di 180°, così i
   morsetti guardano i pressacavi; tra il bordo del PCB e la parete restano 55 mm per i fili.
 - **Quote di controllo:** reofori a 8 mm dalla piastra; 51 mm liberi tra il componente più alto
-  (la Pico sugli zoccoli) e il coperchio, per la futura scheda del pannello fissata al coperchio;
-  il fondo del pulsante resta 36 mm sopra lo shield.
+  (la Pico sugli zoccoli) e il coperchio; la parte più sporgente sotto il coperchio, il pulsante,
+  resta 36 mm sopra lo shield.
 - **Fissaggio a parete:** 4 punti a 194 × 140 mm negli angoli, fuori dalla piastra. Dopo il
   montaggio chiudere i fori con gli accessori Gewiss GW44621/GW44622.
 - **Modello:** la scatola esportata è semplificata, con le quote misurate sullo STEP ufficiale
   (`gw44_lc_240-190-90.stp`, dalla pagina prodotto GW44208 di gewiss.com). Quel file non è nel
   repository; con `--box-step` il controllo delle interferenze e i render usano la geometria
   ufficiale. Il controllo così eseguito non trova interferenze.
+- **Disposizione sul coperchio:** display, encoder, LED e pulsante in fila, 15 mm sopra il
+  centro, a x = −45, +15, +42,5 e +70 mm dal centro.
+- **Fori del modulo OLED da misurare prima di forare:** l'interasse 30,4 × 28,5 mm è ipotizzato.
+  I moduli da 1,3" cambiano da un produttore all'altro e in `documents/` c'è la scheda del solo
+  chip SH1106. Si corregge con `LCD_HOLE_X` e `LCD_HOLE_Y` nello script.
+- **Encoder:** 24 scatti e 12 impulsi per giro, cioè 2 fronti per scatto come li conta
+  `main/src/drivers/encoder.rs`. La versione S0024 darebbe due passi per scatto.
+- **Tenuta:** con l'encoder IP40 il coperchio non è più IP56 in quel punto. Serve un cappuccio in
+  gomma per boccola M7 oppure un encoder stagno. Provare anche l'adesione della colla del vetrino
+  sulla plastica della scatola.
 - **Da verificare sul pezzo:** i fori di fissaggio già presenti nella piastra, che la scheda non
   quota e che non sono nel modello.
-- **Da fare:** fori per display, encoder e LED RGB nel coperchio, insieme alla scheda del
-  pannello (§5.7); valvola di sfiato anticondensa, utile per una scatola stagna all'esterno.
+- **Da fare:** scheda o cablaggio del pannello (§5.7), con le resistenze del LED; valvola di sfiato anticondensa, utile per una scatola stagna all'esterno.
 
 ### 9.2 Componenti: ciclo di vita e montaggio
 
@@ -679,5 +692,6 @@ campo `MPN` dei simboli (tabella `MPN` in `gen_schematic.py`).
 - Scelta dei componenti reali del buck (C7/C8 con derating verificato) e verifica sul banco della stabilità (§4.1).
 - Scelta finale dei componenti: taglia del trasformatore, valori finali delle soglie.
 - Progetto della scheda del pannello (connettore 2×6 del §5.7).
-- Contenitore (§9.1): scelta dei pressacavi; fori del pannello frontale.
+- Contenitore (§9.1): scelta dei pressacavi; misura dei fori del modulo OLED; tenuta
+  dell'encoder.
 - Verifica del bilancio del 5 V con una misura reale della Pico 2 W con WiFi attivo.

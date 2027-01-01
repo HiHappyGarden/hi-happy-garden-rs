@@ -17,6 +17,13 @@ Parts:
     on the back plate. The shield needs no change.
   - ONPOW GQ16F-10/J/S: 16 mm stainless steel momentary pushbutton (1NO, IP65, IK08,
     M16x1, cutout 16 mm, panel up to 6 mm) in the lid: front-panel Btn (GP18).
+  - 1.3" SH1106 OLED module (128 x 64, I2C) screwed behind a window in the lid with four
+    M2.5 x 10 countersunk screws, 3 mm spacers and nuts. A 2 mm clear polycarbonate pane
+    bonded on the outside seals both the window and the screw heads.
+  - Bourns PEC11R-4220F-S0012 encoder with switch (M7x0.75 bushing, 24 detents, 12 pulses:
+    two edges per detent, as the firmware counts them) and a 20 mm knob. It is only IP40.
+  - 5 mm RGB LED (common cathode, 4 leads) pushed into the lid from the inside until its
+    flange stops it, then sealed and held with silicone.
   - Cable gland holes in the bottom wall: M20 for the valve cable, M16 for 24 VAC.
 
 The smaller GW44207 (190 x 140 x 70) does not work: the corner reliefs of its back plate
@@ -74,7 +81,6 @@ LID_SKIRT_Z0, LID_SKIRT_Z1 = 68.0, 75.0
 LID_L, LID_W = 244.2, 190.0           # lid outside above the skirt
 LID_IN_L, LID_IN_W = 239.2, 185.0
 LID_COL_X, LID_COL_Y = 100.3, 73.3
-STEP_Z0 = 187.96                      # floor height in the coordinates of the Gewiss STEP
 
 # --- Gewiss GW44616 back plate (datasheet) --------------------------------------------
 # It comes with its fixing holes, but the datasheet does not dimension them: not modelled.
@@ -100,7 +106,40 @@ BTN_NUT_AC = 21.8           # nut across corners
 BTN_NUT_T = 4.0             # ASSUMED, not on the drawing
 BTN_CUTOUT_D = 16.0
 BTN_PANEL_MAX = 6.0
-BTN_POS = (70.0, -30.0)     # on the lid: lower right with the box on the wall
+BTN_POS = (70.0, 15.0)      # on the lid, in a row with the display and the encoder
+
+# --- OLED module, 1.3" SH1106, 4-pin I2C ----------------------------------------------
+# Modules from different makers differ: MEASURE the real one before drilling the lid.
+LCD_POS = (-45.0, 15.0)               # module centre on the lid
+LCD_PCB_L, LCD_PCB_W, LCD_PCB_T = 35.5, 33.7, 1.6   # T ASSUMED
+LCD_HOLE_X, LCD_HOLE_Y = 30.4, 28.5   # ASSUMED, no maker drawing found
+LCD_GLASS_L, LCD_GLASS_W = 34.5, 23.0
+LCD_GLASS_T = 1.5                     # ASSUMED
+LCD_WIN_L, LCD_WIN_W = 32.0, 20.0     # active area 29.42 x 14.7, plus room for its offset
+LCD_SPACER_H, LCD_SPACER_D = 3.0, 4.5
+LCD_SCREW_D, LCD_SCREW_L = 2.5, 10.0  # M2.5 countersunk, length with the head
+LCD_SCREW_HOLE_D, LCD_SCREW_HEAD_D = 2.8, 5.0
+LCD_NUT_AF, LCD_NUT_T = 5.0, 2.0
+PANE_L, PANE_W, PANE_T = 50.0, 48.0, 2.0
+
+# --- Encoder, Bourns PEC11R-4220F-S0012 (datasheet REV. 04/26) ------------------------
+ENC_POS = (15.0, 15.0)
+ENC_CUTOUT_D = 7.3                    # M7 bushing
+ENC_BODY_X, ENC_BODY_Y, ENC_BODY_T = 12.5, 13.4, 6.5
+ENC_PIN_T = 3.7                       # terminals behind the body
+ENC_BUSH_D, ENC_BUSH_L = 7.0, 7.0
+ENC_SHAFT_D, ENC_SHAFT_L = 6.0, 20.0  # from the mounting surface
+ENC_NUT_AF, ENC_NUT_T = 10.0, 2.0
+ENC_WASHER_D, ENC_WASHER_T = 12.0, 0.5
+KNOB_D, KNOB_H = 20.0, 14.0           # ASSUMED, any knob for a 6 mm flatted shaft
+
+# --- RGB LED, 5 mm round (T-1 3/4), common cathode ------------------------------------
+# Usual dimensions of the package, no specific part chosen.
+LED_POS = (42.5, 15.0)                # halfway between encoder and pushbutton
+LED_CUTOUT_D = 5.2
+LED_D, LED_H = 5.0, 8.6               # height with the flange
+LED_FLANGE_D, LED_FLANGE_T = 5.8, 1.0
+LED_LEAD_L = 8.0                      # ASSUMED, leads cut and wired
 
 # --- Cable glands (holes only; check against the gland datasheet) ---------------------
 GLANDS = [
@@ -147,10 +186,84 @@ def drill_base(base):
     return base
 
 
+def cylinders(points, diameter, z, height):
+    return (cq.Workplane("XY").workplane(offset=z).pushPoints(points)
+            .circle(diameter / 2).extrude(height))
+
+
+def lcd_holes():
+    return corner_points(LCD_HOLE_X, LCD_HOLE_Y, *LCD_POS)
+
+
+def lcd_screw_heads(diameter):
+    """90 degree countersunk heads, flush with the outside of the lid."""
+    depth = (diameter - LCD_SCREW_D) / 2
+    head = cq.Solid.makeCone(LCD_SCREW_D / 2, diameter / 2, depth)
+    return (cq.Workplane("XY").workplane(offset=LID_TOP - depth).pushPoints(lcd_holes())
+            .eachpoint(lambda loc: head.located(loc), combine=True))
+
+
 def drill_lid(lid):
-    """Pushbutton cutout."""
-    return lid.cut(cq.Workplane("XY").workplane(offset=LID_INNER_Z - 5)
-                   .center(*BTN_POS).circle(BTN_CUTOUT_D / 2).extrude(LID_T + 10))
+    """Cutouts for pushbutton, encoder and LED, display window and its countersunk holes."""
+    z, height = LID_INNER_Z - 5, LID_T + 10
+    window = (cq.Workplane("XY").workplane(offset=z).center(*LCD_POS)
+              .rect(LCD_WIN_L, LCD_WIN_W).extrude(height).edges("|Z").fillet(1.5))
+    return (lid.cut(cylinders([BTN_POS], BTN_CUTOUT_D, z, height))
+            .cut(cylinders([ENC_POS], ENC_CUTOUT_D, z, height))
+            .cut(cylinders([LED_POS], LED_CUTOUT_D, z, height))
+            .cut(window)
+            .cut(cylinders(lcd_holes(), LCD_SCREW_HOLE_D, z, height))
+            .cut(lcd_screw_heads(LCD_SCREW_HEAD_D)))
+
+
+def make_lcd():
+    """Display parts in assembly coordinates: (module PCB, glass, fasteners, pane)."""
+    x, y = LCD_POS
+    pcb_top = LID_INNER_Z - LCD_SPACER_H
+    pcb = (cq.Workplane("XY").workplane(offset=pcb_top - LCD_PCB_T).center(x, y)
+           .rect(LCD_PCB_L, LCD_PCB_W).extrude(LCD_PCB_T)
+           .cut(cylinders(lcd_holes(), 3.0, pcb_top - LCD_PCB_T, LCD_PCB_T)))
+    glass = (cq.Workplane("XY").workplane(offset=pcb_top).center(x, y)
+             .rect(LCD_GLASS_L, LCD_GLASS_W).extrude(LCD_GLASS_T))
+    spacers = cylinders(lcd_holes(), LCD_SPACER_D, pcb_top, LCD_SPACER_H)
+    nuts = (cq.Workplane("XY").workplane(offset=pcb_top - LCD_PCB_T - LCD_NUT_T)
+            .pushPoints(lcd_holes()).polygon(6, LCD_NUT_AF / 0.8660254).extrude(LCD_NUT_T))
+    screws = cylinders(lcd_holes(), LCD_SCREW_D, LID_TOP - LCD_SCREW_L, LCD_SCREW_L - 1.0)
+    fasteners = (spacers.union(nuts).union(screws)
+                 .union(lcd_screw_heads(LCD_SCREW_HEAD_D - 0.3)))
+    pane = (cq.Workplane("XY").workplane(offset=LID_TOP).center(x, y)
+            .rect(PANE_L, PANE_W).extrude(PANE_T).edges("|Z").fillet(3.0))
+    return pcb, glass, fasteners, pane
+
+
+def make_encoder():
+    """Encoder with washer and nut, and its knob, in assembly coordinates."""
+    z = LID_INNER_Z           # the mounting surface rests on the inside of the lid
+    enc = (cq.Workplane("XY").workplane(offset=z - ENC_BODY_T).center(*ENC_POS)
+           .rect(ENC_BODY_X, ENC_BODY_Y).extrude(ENC_BODY_T))
+    nut = (cq.Workplane("XY").workplane(offset=LID_TOP + ENC_WASHER_T).center(*ENC_POS)
+           .polygon(6, ENC_NUT_AF / 0.8660254).extrude(ENC_NUT_T))
+    enc = (enc.union(cylinders([ENC_POS], ENC_BUSH_D, z, ENC_BUSH_L))
+           .union(cylinders([ENC_POS], ENC_SHAFT_D, z, ENC_SHAFT_L))
+           .union(cylinders([ENC_POS], ENC_WASHER_D, LID_TOP, ENC_WASHER_T)).union(nut))
+    pins = (cq.Workplane("XY").workplane(offset=z - ENC_BODY_T - ENC_PIN_T)
+            .pushPoints([(ENC_POS[0] + dx, ENC_POS[1] - 7.5) for dx in (-2.5, 0, 2.5)]
+                        + [(ENC_POS[0] + dx, ENC_POS[1] + 7.0) for dx in (-2.5, 2.5)])
+            .rect(0.8, 0.5).extrude(ENC_PIN_T + 2))
+    knob_z = z + ENC_SHAFT_L - KNOB_H + 1
+    knob = (cylinders([ENC_POS], KNOB_D, knob_z, KNOB_H).faces(">Z").edges().fillet(1.0)
+            .cut(cylinders([ENC_POS], ENC_SHAFT_D, knob_z, KNOB_H - 1)))
+    return enc.union(pins), knob
+
+
+def make_led():
+    """LED with its flange against the inside of the lid, in assembly coordinates."""
+    z = LID_INNER_Z - LED_FLANGE_T
+    body = cylinders([LED_POS], LED_D, z, LED_H).faces(">Z").edges().fillet(LED_D / 2 - 0.05)
+    leads = (cq.Workplane("XY").workplane(offset=z - LED_LEAD_L)
+             .pushPoints([(LED_POS[0] + dx, LED_POS[1]) for dx in (-1.9, -0.64, 0.64, 1.9)])
+             .rect(0.5, 0.5).extrude(LED_LEAD_L))
+    return body.union(cylinders([LED_POS], LED_FLANGE_D, z, LED_FLANGE_T)).union(leads)
 
 
 def make_base():
@@ -190,13 +303,14 @@ def make_lid():
 
 def load_box(path):
     """Official Gewiss STEP in the coordinates of this model, holes drilled: (base, lid)."""
-    # The long side of the Gewiss file is along Y.
-    solids = (cq.importers.importStep(path).rotate((0, 0, 0), (0, 0, 1), 90)
-              .translate((0, 0, -STEP_Z0)).solids().vals())
+    # The long side of the Gewiss file is along Y and its origin is below the box.
+    box = cq.importers.importStep(path).rotate((0, 0, 0), (0, 0, 1), 90)
+    bottom = min(s.BoundingBox().zmin for s in box.solids().vals())
+    solids = box.translate((0, 0, -bottom - FOOT_H)).solids().vals()
     solids.sort(key=lambda s: s.BoundingBox().zmin)
-    box = solids[0].BoundingBox()
-    if (len(solids) != 2 or abs(box.xlen - BOX_L) > 0.5 or abs(box.ylen - BOX_W) > 0.5
-            or abs(box.zmin + FOOT_H) > 0.1):
+    bb = solids[0].BoundingBox()
+    if (len(solids) != 2 or abs(bb.xlen - BOX_L) > 0.5 or abs(bb.ylen - BOX_W) > 0.5
+            or abs(solids[1].BoundingBox().zmax - LID_TOP) > 0.1):
         sys.exit(f"error: {path} does not look like the Gewiss GW44208 STEP")
     return (drill_base(cq.Workplane(obj=solids[0])), drill_lid(cq.Workplane(obj=solids[1])))
 
@@ -250,7 +364,7 @@ def overlap(a, b):
     return a.val().intersect(b.val()).Volume()
 
 
-def check_fit(shield, base, lid, plate, spacers, button):
+def check_fit(shield, base, lid, plate, spacers, lid_parts):
     """Prints the clearances and returns False when something interferes."""
     ok = True
     pcb_low, pcb_high = PCB_Y - PCB_W / 2, PCB_Y + PCB_W / 2
@@ -267,22 +381,29 @@ def check_fit(shield, base, lid, plate, spacers, button):
         print("ERROR: lid thicker than the pushbutton panel range")
         ok = False
 
-    pairs = [("plate / base", plate, base), ("spacers / base", spacers, base),
-             ("pushbutton / lid", button, lid)]
+    pairs = [("plate / base", plate, base), ("spacers / base", spacers, base)]
+    names = list(lid_parts)
+    pairs += [(f"{n} / lid", lid_parts[n], lid) for n in names]
+    pairs += [(f"{a} / {b}", lid_parts[a], lid_parts[b])
+              for i, a in enumerate(names) for b in names[i + 1:]]
     if shield is not None:
         bb = shield.val().BoundingBox()
-        btn_bottom = LID_TOP - BTN_DEPTH
+        lowest = min(part.val().BoundingBox().zmin for part in lid_parts.values())
         print(f"shield bounding box z: {bb.zmin:.2f} .. {bb.zmax:.2f}")
         print(f"shield bottom leads over the plate: {bb.zmin - PLATE_Z - PLATE_T:.2f} mm")
         print(f"free height above the shield: {LID_INNER_Z - bb.zmax:.2f} mm")
-        print(f"pushbutton bottom z={btn_bottom:.2f}, "
-              f"{btn_bottom - bb.zmax:.2f} mm above the tallest shield part")
-        if bb.zmin < PLATE_Z + PLATE_T or btn_bottom < bb.zmax:
-            print("ERROR: shield interferes with the plate or the pushbutton")
+        print(f"lowest part on the lid z={lowest:.2f}, "
+              f"{lowest - bb.zmax:.2f} mm above the tallest shield part")
+        if bb.zmin < PLATE_Z + PLATE_T or lowest < bb.zmax:
+            print("ERROR: shield interferes with the plate or the lid parts")
             ok = False
         hull = (cq.Workplane("XY").box(bb.xlen, bb.ylen, bb.zlen)
                 .translate(bb.center.toTuple()))
         pairs += [("shield envelope / base", hull, base), ("shield envelope / lid", hull, lid)]
+    if (LCD_SPACER_H < LCD_GLASS_T or ENC_BUSH_L < LID_T + ENC_WASHER_T + ENC_NUT_T
+            or LCD_SCREW_L < LID_T + LCD_SPACER_H + LCD_PCB_T + LCD_NUT_T):
+        print("ERROR: display or encoder fasteners too short")
+        ok = False
     for name, a, b in pairs:
         volume = overlap(a, b)
         # The bosses on the official STEP end a few hundredths above BOSS_TOP.
@@ -334,9 +455,15 @@ def main():
         print(f"warning: {args.shield_step} not found, shield left out", file=sys.stderr)
     base, lid, plate, spacers = make_base(), make_lid(), make_plate(), make_spacers()
     btn, actuator = make_button()
+    lcd_pcb, lcd_glass, lcd_fasteners, pane = make_lcd()
+    encoder, knob = make_encoder()
+    led = make_led()
     real_base, real_lid = load_box(args.box_step) if args.box_step else (base, lid)
     print("box used for the check:", "official STEP" if args.box_step else "simplified model")
-    ok = check_fit(shield, real_base, real_lid, plate, spacers, btn)
+    ok = check_fit(shield, real_base, real_lid, plate, spacers,
+                   {"pushbutton": btn, "display module": lcd_pcb, "display glass": lcd_glass,
+                    "display screws": lcd_fasteners, "pane": pane, "encoder": encoder,
+                    "knob": knob, "LED": led})
 
     grey, clear = cq.Color(0.80, 0.80, 0.78), cq.Color(0.80, 0.80, 0.78, 0.35)
     inner = {
@@ -344,6 +471,13 @@ def main():
         "spacers_M3x10": (spacers, cq.Color(0.85, 0.75, 0.40)),
         "button_GQ16F-10-J-S": (btn, cq.Color(0.75, 0.75, 0.77)),
         "button_actuator": (actuator, cq.Color(0.60, 0.60, 0.62)),
+        "display_module": (lcd_pcb, cq.Color(0.10, 0.20, 0.55)),
+        "display_glass": (lcd_glass, cq.Color(0.03, 0.03, 0.05)),
+        "display_fasteners": (lcd_fasteners, cq.Color(0.75, 0.75, 0.77)),
+        "display_pane": (pane, cq.Color(0.75, 0.88, 0.95, 0.30)),
+        "encoder_PEC11R": (encoder, cq.Color(0.65, 0.65, 0.68)),
+        "encoder_knob": (knob, cq.Color(0.12, 0.12, 0.13)),
+        "led_rgb_5mm": (led, cq.Color(0.95, 0.95, 0.98)),
     }
     parts = {"base_GW44208": (base, grey), "lid_GW44208": (lid, clear), **inner}
     os.makedirs(args.out_dir, exist_ok=True)
