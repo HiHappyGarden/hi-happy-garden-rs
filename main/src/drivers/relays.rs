@@ -173,13 +173,18 @@ impl Relays {
     }
 
     /// The fault that concerns a zone: the [`SYSTEM`](ZoneFault::SYSTEM)
-    /// one latched if any, else the zone's own. `None` for no fault.
+    /// one latched if any, else the most severe of the zone's own. `None` for
+    /// no fault.
     pub fn fault(&self, zone: GpioPeripheral) -> Option<ZoneFault> {
-        todo!("Implement fault retrieval logic for zone {:?}", zone);
-        //TODO: not impl
-        // ZoneFault::decode(CRITICAL.load(Ordering::Acquire)).or_else(|| {
-        //     Self::zone_index(zone).and_then(|index| ZoneFault::decode(ZONE_FAULTS[index].load(Ordering::Acquire)))
-        // })
+        let signal = shared_relay_signal();
+        let of_level = |mask: EventBits, level: u8| {
+            ZoneFault::faults(mask as usize).into_iter().flatten().find(|fault| fault.level() == level)
+        };
+
+        let zone_faults = signal.zone_faults(zone);
+        of_level(signal.get().1, ZoneFault::SYSTEM)
+            .or_else(|| of_level(zone_faults, ZoneFault::ZONE))
+            .or_else(|| of_level(zone_faults, ZoneFault::WARNING))
     }
 
     /// Manual reset of one zone (panel, AT command, Home Assistant): its
@@ -196,14 +201,11 @@ impl Relays {
             return false;
         }
 
-        // The fault bits are shared by all the zones: they go away only with
-        // the last zone in fault, or another one would lose its own
-        let (relays, faults) = signal.get();
-        if relays == 0 {
-            for fault in ZoneFault::faults(faults as usize).into_iter().flatten().filter(|f| f.level() < ZoneFault::SYSTEM) {
-                if signal.clear(Some(zone), Some(fault)).is_err() {
-                    return false;
-                }
+        // Every fault raised, not only those of the zone: the ones with no
+        // zone to blame go away too. RelaySignal keeps those of other zones
+        for fault in ZoneFault::faults(signal.get().1 as usize).into_iter().flatten().filter(|f| f.level() < ZoneFault::SYSTEM) {
+            if signal.clear(Some(zone), Some(fault)).is_err() {
+                return false;
             }
         }
 

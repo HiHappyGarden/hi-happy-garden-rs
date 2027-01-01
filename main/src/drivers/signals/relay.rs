@@ -22,6 +22,8 @@
 #[cfg(feature = "tests")]
 pub(crate) mod tests;
 
+use core::sync::atomic::Ordering;
+
 use osal_rs::os::{EventGroup, EventGroupFn as _};
 use osal_rs::os::types::EventBits;
 #[cfg(feature = "tests")]
@@ -31,12 +33,17 @@ use osal_rs::utils::{Error, OnceBox, Result};
 use crate::drivers::platform::GpioPeripheral;
 use crate::drivers::relays::RelayIndex;
 use crate::traits::relays::ZoneFault;
+use crate::traits::signal::AtomicEventBits;
 
 static mut RELAY_SIGNAL: OnceBox<RelaySignal> = OnceBox::new();
 
 pub(crate) struct RelaySignal {
     relay: EventGroup,
-    fault: EventGroup,
+    /// Masks of [`ZoneFault`]: one for each zone, `Relay0..3`, then the
+    /// faults with no zone to blame ([`RelaySignal::NO_ZONE`]). Atomics, not
+    /// an event group: FreeRTOS defers a set from an interrupt to the timer
+    /// task, and it fails when the queue is full
+    faults: [AtomicEventBits; 5],
     set: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>),
     set_from_isr: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>),
     clear: fn(relay: Option<GpioPeripheral>, fault: Option<ZoneFault>),
@@ -46,10 +53,13 @@ pub(crate) struct RelaySignal {
 
 impl RelaySignal {
 
+    /// Slot of `faults` for the master relay and for no relay at all
+    const NO_ZONE: usize = 4;
+
     pub (in crate::drivers) fn new() -> Result<Self> {
         Ok(Self{
             relay: EventGroup::new()?,
-            fault: EventGroup::new()?,
+            faults: [const { AtomicEventBits::new(0) }; 5],
             set: |_,_| {},
             set_from_isr: |_,_| {},
             clear: |_,_| {},
@@ -73,13 +83,59 @@ impl RelaySignal {
         self.clear_all = clear_all;
     }
 
+    /// Slot of `relay` in `faults`, `None` for what is not a zone.
+    fn zone_index(relay: GpioPeripheral) -> Option<usize> {
+        match relay {
+            GpioPeripheral::Relay0 => Some(0),
+            GpioPeripheral::Relay1 => Some(1),
+            GpioPeripheral::Relay2 => Some(2),
+            GpioPeripheral::Relay3 => Some(3),
+            _ => None
+        }
+    }
+
+    /// The faults of `zone` alone, as a mask for [`ZoneFault::faults`]. 0
+    /// for no fault and for what is not a zone. Safe in interrupt context.
+    pub(crate) fn zone_faults(&self, zone: GpioPeripheral) -> EventBits {
+        Self::zone_index(zone).map_or(0, |index| self.faults[index].load(Ordering::Acquire))
+    }
+
+    /// Every fault raised, with or without a zone to blame. Safe in
+    /// interrupt context.
+    fn all_faults(&self) -> EventBits {
+        self.faults.iter().fold(0, |mask, faults| mask | faults.load(Ordering::Acquire))
+    }
+
+    /// `true` if `fault` is raised, with or without a zone to blame. Safe in
+    /// interrupt context.
+    pub(crate) fn has_fault(&self, fault: ZoneFault) -> bool {
+        self.all_faults() & fault as EventBits != 0
+    }
+
+    fn add_fault(&self, relay: Option<GpioPeripheral>, fault: ZoneFault) {
+        let index = relay.and_then(Self::zone_index).unwrap_or(Self::NO_ZONE);
+        self.faults[index].fetch_or(fault as EventBits, Ordering::AcqRel);
+    }
+
+    /// Drops `fault` from `relay` and from the faults with no zone to blame,
+    /// from every slot without a relay.
+    fn remove_fault(&self, relay: Option<GpioPeripheral>, fault: ZoneFault) {
+        let index = relay.and_then(Self::zone_index);
+        for (i, faults) in self.faults.iter().enumerate() {
+            if relay.is_none() || i == Self::NO_ZONE || index == Some(i) {
+                faults.fetch_and(!(fault as EventBits), Ordering::AcqRel);
+            }
+        }
+    }
+
+    /// The relay bits and every fault raised.
     pub (in crate::drivers) fn get(&self) -> (EventBits, EventBits) {
-        (self.relay.get(), self.fault.get())
+        (self.relay.get(), self.all_faults())
     }
  
     #[cfg(feature = "tests")]
     pub (in crate::drivers) fn get_from_isr(&self) -> (EventBits, EventBits) {
-        (self.relay.get_from_isr(), self.fault.get_from_isr())
+        (self.relay.get_from_isr(), self.all_faults())
     }
     
     pub (in crate::drivers) fn set(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<(EventBits, EventBits)> {
@@ -92,7 +148,11 @@ impl RelaySignal {
             self.relay.get()
         };
 
-        let ret_fault = self.fault.set(zone_fault.map(|f| f as EventBits).unwrap_or(0));
+        if let Some(fault) = zone_fault {
+            self.add_fault(relay, fault);
+        }
+
+        let ret_fault = self.all_faults();
 
         (self.set)(relay, zone_fault);
         
@@ -100,14 +160,15 @@ impl RelaySignal {
     }
     
     pub (in crate::drivers) fn set_from_isr(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<()> {
-        if let Some(relay) = relay {
-            let index: RelayIndex = relay.try_into()?;
+        let index: Option<RelayIndex> = relay.map(TryInto::try_into).transpose()?;
 
-            self.relay.set_from_isr(index as EventBits)?;
+        // The fault first: it is latched even if the relay bit is refused
+        if let Some(zone_fault) = zone_fault {
+            self.add_fault(relay, zone_fault);
         }
 
-        if let Some(zone_fault) = zone_fault {
-            self.fault.set_from_isr(zone_fault as EventBits)?;
+        if let Some(index) = index {
+            self.relay.set_from_isr(index as EventBits)?;
         }
 
         (self.set_from_isr)(relay, zone_fault);
@@ -115,6 +176,10 @@ impl RelaySignal {
         Ok(())
     }
     
+    /// Clears the bit of `relay` and drops `zone_fault` from it, from every
+    /// zone without a relay. Another zone with the same fault keeps it.
+    /// Without a fault, those of the relay are kept. Returns the relay bits
+    /// and the faults from before the call, as an event group does.
     pub (in crate::drivers) fn clear(&self, relay: Option<GpioPeripheral>, zone_fault: Option<ZoneFault>) -> Result<(EventBits, EventBits)> {
         let ret_zone = if let Some(relay) = relay {
             let index: RelayIndex = relay.try_into()?;
@@ -124,11 +189,10 @@ impl RelaySignal {
             self.relay.get()
         };
 
-        let ret_fault = if let Some(zone_fault) = zone_fault {
-            self.fault.clear(zone_fault as EventBits)
-        } else {
-            self.fault.get()
-        };
+        let ret_fault = self.all_faults();
+        if let Some(zone_fault) = zone_fault {
+            self.remove_fault(relay, zone_fault);
+        }
 
         (self.clear)(relay, zone_fault);
 
@@ -144,7 +208,7 @@ impl RelaySignal {
         }
 
         if let Some(zone_fault) = zone_fault {
-            self.fault.clear_from_isr(zone_fault as EventBits)?;
+            self.remove_fault(relay, zone_fault);
         }
 
         (self.clear_from_isr)(relay, zone_fault);
@@ -158,7 +222,7 @@ impl RelaySignal {
         // event group, a full mask would trip its assert
         let ret = (
             if relay { self.relay.clear(self.relay.get()) } else { 0 },
-            if zone_fault { self.fault.clear(self.fault.get()) } else { 0 },
+            if zone_fault { self.faults.iter().fold(0, |mask, faults| mask | faults.swap(0, Ordering::AcqRel)) } else { 0 },
         );
 
         (self.clear_all)(relay, zone_fault);

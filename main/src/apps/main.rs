@@ -42,7 +42,7 @@ use crate::apps::wifi::Wifi;
 use crate::apps::config::config_shared;
 use crate::drivers::date_time::DateTime;
 use crate::drivers::platform::{GpioPeripheral, Hardware, LCDDisplay, ThreadPriority};
-use crate::drivers::signals::relay::shared_mut_relay_signal;
+use crate::drivers::signals::relay::{shared_mut_relay_signal, shared_relay_signal};
 use crate::traits::hardware::HardwareFn;
 use crate::traits::relays::ZoneFault;
 use crate::traits::rx_tx::SetOnReceive;
@@ -197,13 +197,19 @@ impl AppMain {
             |relay, fault| {
                 log_debug!(APP_TAG, "RelaySignal clear callback: relay={:?}, fault={:?}", relay, fault);
                 if let Some(fault) = fault {
-                    ErrorSignal::clear(fault as EventBits);
+                    // Shared by the zones: it stays while another one has it
+                    if !shared_relay_signal().has_fault(fault) {
+                        ErrorSignal::clear(fault as EventBits);
+                    }
                     StatusSignal::clear(Self::fault_flag(relay, fault).into());
                 }
             },
             |relay, fault| {
                 if let Some(fault) = fault {
-                    let _ = ErrorSignal::clear_from_isr(fault as EventBits);
+                    // Shared by the zones: it stays while another one has it
+                    if !shared_relay_signal().has_fault(fault) {
+                        let _ = ErrorSignal::clear_from_isr(fault as EventBits);
+                    }
                     let _ = StatusSignal::clear_from_isr(Self::fault_flag(relay, fault).into());
                 }
             },

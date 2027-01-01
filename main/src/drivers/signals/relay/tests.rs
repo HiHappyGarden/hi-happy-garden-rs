@@ -113,6 +113,65 @@ fn test_set_clear_fault() -> Result<()> {
     Ok(())
 }
 
+fn test_zone_faults() -> Result<()> {
+    let open = ZoneFault::OpenCircuit as EventBits;
+    let signal = RelaySignal::new()?;
+    signal.set(Some(Relay0), Some(ZoneFault::OpenCircuit))?;
+    signal.set(Some(Relay1), Some(ZoneFault::Short))?;
+    signal.set(Some(Relay2), Some(ZoneFault::Short))?;
+    // No zone to blame: no zone has it, the whole mask does
+    signal.set(None, Some(ZoneFault::ZoneWelded))?;
+    signal.set(Some(RelayMaster), Some(ZoneFault::ZoneWelded))?;
+    let zones = || [Relay0, Relay1, Relay2, Relay3, RelayMaster, LedRed].map(|zone| signal.zone_faults(zone));
+    test_assert_eq!(zones(), [open, SHORT, SHORT, 0, 0, 0]);
+
+    // The fault leaves the whole mask with the last zone that has it
+    signal.clear(Some(Relay1), Some(ZoneFault::Short))?;
+    test_assert_eq!(zones(), [open, 0, SHORT, 0, 0, 0]);
+    test_assert_eq!(signal.get().1, open | SHORT | WELDED);
+    signal.clear(Some(Relay2), Some(ZoneFault::Short))?;
+    test_assert!(!signal.has_fault(ZoneFault::Short));
+    test_assert_eq!(signal.get().1, open | WELDED);
+
+    // Without a relay the fault is dropped from every zone
+    signal.set(Some(Relay3), Some(ZoneFault::OpenCircuit))?;
+    signal.clear(None, Some(ZoneFault::OpenCircuit))?;
+    test_assert_eq!(zones(), [0; 6]);
+    test_assert_eq!(signal.get().1, WELDED);
+
+    signal.set(Some(Relay3), Some(ZoneFault::Short))?;
+    signal.clear_all(true, false)?;
+    test_assert_eq!(signal.zone_faults(Relay3), SHORT);
+    signal.clear_all(false, true)?;
+    test_assert_eq!(zones(), [0; 6]);
+    Ok(())
+}
+
+/// The faults with no zone to blame: raised without a relay or on the master.
+fn test_faults_without_zone() -> Result<()> {
+    let signal = RelaySignal::new()?;
+    for source in [None, Some(RelayMaster)] {
+        // Without the fault, or with another one, it stays
+        signal.set(source, Some(ZoneFault::Short))?;
+        signal.clear(source, None)?;
+        signal.clear(Some(Relay0), Some(ZoneFault::NoClose))?;
+        test_assert!(signal.has_fault(ZoneFault::Short), "{source:?}");
+
+        // The reset of any zone takes it away
+        signal.clear(Some(Relay0), Some(ZoneFault::Short))?;
+        test_assert_eq!(signal.get().1, 0, "{source:?}");
+
+        // The one of a zone outlives it
+        signal.set(source, Some(ZoneFault::Short))?;
+        signal.set(Some(Relay1), Some(ZoneFault::Short))?;
+        signal.clear(Some(RelayMaster), Some(ZoneFault::Short))?;
+        test_assert_eq!(signal.zone_faults(Relay1), SHORT, "{source:?}");
+        signal.clear(Some(Relay1), Some(ZoneFault::Short))?;
+        test_assert_eq!(signal.get().1, 0, "{source:?}");
+    }
+    Ok(())
+}
+
 fn test_reject_non_relay() -> Result<()> {
     let signal = RelaySignal::new()?;
     signal.set(Some(Relay0), Some(ZoneFault::Short))?;
@@ -206,6 +265,18 @@ fn test_from_isr() -> Result<()> {
     test_assert!(signal.set_from_isr(Some(LedRed), None).is_err());
     test_assert!(signal.clear_from_isr(Some(LedRed), None).is_err());
 
+    // The trip of the overcurrent ISR: no relay to blame
+    signal.set_from_isr(None, Some(ZoneFault::Overcurrent))?;
+    test_assert!(signal.has_fault(ZoneFault::Overcurrent));
+    signal.clear_from_isr(None, Some(ZoneFault::Overcurrent))?;
+    test_assert!(!signal.has_fault(ZoneFault::Overcurrent));
+
+    // Another zone with the same fault keeps it raised
+    signal.set_from_isr(Some(Relay0), Some(ZoneFault::NoClose))?;
+    signal.clear_from_isr(Some(Relay0), Some(ZoneFault::NoClose))?;
+    test_assert_eq!(signal.zone_faults(Relay0), 0);
+    test_assert_eq!(signal.get_from_isr().1, ZoneFault::NoClose as EventBits);
+
     signal.clear_from_isr(Some(Relay3), Some(ZoneFault::NoClose))?;
     test_assert_eq!(signal.get_from_isr(), (0, 0));
     test_assert_eq!(calls(), [0, 1, 0, 1, 0]);
@@ -217,6 +288,8 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_relay_bits,
         test_set_clear_relay,
         test_set_clear_fault,
+        test_zone_faults,
+        test_faults_without_zone,
         test_reject_non_relay,
         test_wait,
         test_callbacks,

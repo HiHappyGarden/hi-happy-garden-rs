@@ -31,6 +31,7 @@ use osal_rs::utils::Result;
 
 use super::Relays;
 use crate::drivers::platform::GpioPeripheral;
+use crate::drivers::signals::relay::shared_relay_signal;
 use crate::tests::{TestStats, run_tests, test_assert, test_assert_eq};
 use crate::traits::relays::{Relays as RelaysFn, ZoneFault};
 
@@ -115,6 +116,46 @@ fn test_faults_all() -> Result<()> {
     test_assert!(faults.iter().all(Option::is_some));
     let mask = faults.iter().flatten().fold(0, |mask, fault| mask | *fault as usize);
     test_assert_eq!(mask, 0x01_FF_F0);
+    Ok(())
+}
+
+/// Two zones in fault, reset one at a time: neither takes the fault of the
+/// other. Nothing is switched, the faults are raised on the signal.
+fn test_fault_per_zone() -> Result<()> {
+    let relays = Relays::shared();
+    relays.reset_faults();
+    let ret = fault_per_zone(&relays);
+    relays.reset_faults();
+    ret
+}
+
+fn fault_per_zone(relays: &Relays) -> Result<()> {
+    let signal = shared_relay_signal();
+    let faults = || RELAYS.map(|zone| relays.fault(zone));
+    let [relay0, relay1, relay2, _] = RELAYS;
+    let (open, short, noclose) = (Some(ZoneFault::OpenCircuit), Some(ZoneFault::Short), Some(ZoneFault::NoClose));
+    test_assert_eq!(faults(), [None; 4]);
+
+    signal.set(Some(relay0), open)?;
+    signal.set(Some(relay1), short)?;
+    signal.set(Some(relay2), noclose)?;
+    test_assert_eq!(faults(), [open, short, noclose, None]);
+
+    test_assert!(relays.reset_zone(relay1));
+    test_assert_eq!(faults(), [open, None, noclose, None]);
+
+    // The most severe of the zone
+    signal.set(Some(relay0), short)?;
+    test_assert_eq!(faults(), [short, None, noclose, None]);
+
+    // A system fault concerns every zone and outlives the reset of one
+    let welded = Some(ZoneFault::ZoneWelded);
+    signal.set(Some(relay2), welded)?;
+    test_assert!(relays.reset_zone(relay2));
+    test_assert_eq!(faults(), [welded; 4]);
+
+    relays.reset_faults();
+    test_assert_eq!(faults(), [None; 4]);
     Ok(())
 }
 
@@ -471,6 +512,7 @@ pub(crate) fn run_all_tests(stats: &mut TestStats) {
         test_faults_single,
         test_faults_multiple,
         test_faults_all,
+        test_fault_per_zone,
         test_reject_non_relay,
         test_outputs_not_readable,
         test_pulse_each_relay,

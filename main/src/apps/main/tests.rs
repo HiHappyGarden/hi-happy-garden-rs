@@ -30,6 +30,7 @@ use super::{AppMain, MainState};
 use crate::apps::signals::error::ErrorSignal;
 use crate::apps::signals::status::{StatusFlag, StatusSignal};
 use crate::drivers::platform::GpioPeripheral::{self, Relay0, Relay1, Relay2, Relay3, RelayMaster};
+use crate::drivers::relays::Relays;
 use crate::drivers::signals::relay::tests as relay_signal;
 use crate::tests::{TestStats, run_tests, test_assert, test_assert_eq};
 use crate::traits::relays::ZoneFault;
@@ -141,6 +142,31 @@ fn check_relay_callbacks(signal: fn(Option<GpioPeripheral>, Option<ZoneFault>, b
     Ok(())
 }
 
+/// Two zones with the same fault, reset one at a time: each reset clears the
+/// flag of its zone, `ErrorSignal` keeps the fault until the last one.
+fn test_zone_reset_flags() -> Result<()> {
+    AppMain::set_relay_callbacks();
+    let relays = Relays::shared();
+    relays.reset_faults();
+    let before = (ErrorSignal::get(), StatusSignal::get());
+    let short = ZoneFault::Short as EventBits;
+    let (zone0, zone1) = (EventBits::from(StatusFlag::ErrorZoneRelay0), EventBits::from(StatusFlag::ErrorZoneRelay1));
+
+    relay_signal::signal_shared(Some(Relay0), Some(ZoneFault::Short), true)?;
+    relay_signal::signal_shared(Some(Relay1), Some(ZoneFault::Short), true)?;
+    let both = (ErrorSignal::get(), StatusSignal::get());
+    relays.reset_zone(Relay1);
+    let first = (ErrorSignal::get(), StatusSignal::get());
+    relays.reset_zone(Relay0);
+    let last = (ErrorSignal::get(), StatusSignal::get());
+    relays.reset_faults();
+
+    test_assert_eq!(both, (before.0 | short, before.1 | zone0 | zone1));
+    test_assert_eq!(first, (before.0 | short, before.1 | zone0));
+    test_assert_eq!(last, before);
+    Ok(())
+}
+
 fn test_relay_callbacks() -> Result<()> {
     check_relay_callbacks(relay_signal::signal_shared)
 }
@@ -157,6 +183,7 @@ pub(in crate::apps) fn run_all_tests(stats: &mut TestStats) {
         test_main_state_to_status_flag,
         test_fault_flag,
         test_relay_callbacks,
+        test_zone_reset_flags,
     );
     #[cfg(feature = "emulator")]
     run_tests!(TAG, stats; test_relay_callbacks_from_isr);
