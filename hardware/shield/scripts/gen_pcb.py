@@ -59,7 +59,9 @@ MODELS_3D = {
         ("RaspberryPi_Pico_WH.step", 8.89, -24.13, 8.5),
     ],
     "Fuse:Fuse_1812_4532Metric": [("Fuse_1812_4532Metric.step", 0, 0, 0)],
-    "Inductor_SMD:L_Bourns_SRP1245A": [("L_Bourns_SRP1245A.step", 0, 0, 0)],
+    "Fuse:Fuse_2920_7451Metric": [("Fuse_2920_7451Metric.step", 0, 0, 0)],
+    # the SRP1265A uses the SRP1245A footprint (same recommended layout in the two datasheets)
+    "Inductor_SMD:L_Bourns_SRP1245A": [("L_Bourns_SRP1265A.step", 0, 0, 0)],
 }
 
 # ref: (x, y, rotation, anchor) in board coordinates (mm, y down, rotation CCW in degrees).
@@ -72,8 +74,8 @@ PLACEMENT = {
     "H1": (4, 4, 0, "c"), "H2": (146, 4, 0, "c"), "H3": (4, 106, 0, "c"), "H4": (146, 106, 0, "c"),
     # 24 VAC input and protection (top left)
     "J1": (19.08, 6.5, 180, "1"),
-    "F1": (31, 5, 0, "c"), "F2": (31, 11, 0, "c"), "D1": (42, 5, 0, "c"),
-    "D2": (32, 25, 0, "c"), "C1": (14, 26, 0, "c"), "C2": (42, 20, 90, "c"),
+    "F1": (31, 5, 0, "c"), "F2": (31, 12, 0, "c"), "D1": (42, 5, 0, "c"),
+    "D2": (32, 25, 0, "c"), "C1": (14, 26, 0, "c"), "C2": (42, 20, 270, "c"),
     # 5 V buck (left, middle), routed in BUCK_TRACKS: power stage above U1 (SW is pin 8, top
     # right), compensation and feedback below it (pins 4-6), away from the SW node.
     "U1": (16, 47, 0, "c"), "C3": (6.6, 45, 90, "c"), "C22": (9.8, 45, 90, "c"), "C4": (15, 42.6, 0, "c"),
@@ -121,7 +123,7 @@ FEEDBACK = {"K1": ("U3", "R15", "R16", "R17", "C10"), "K2": ("U4", "R18", "R19",
             "K3": ("U5", "R21", "R22", "R23", "C12"), "K4": ("U6", "R24", "R25", "R26", "C13")}
 for k, (u, r1, r2, rpu, c) in FEEDBACK.items():
     x = RELAY_X[k]
-    PLACEMENT[u] = (x + 2, 58, 270, "c")
+    PLACEMENT[u] = (x + 2, 60, 270, "c")   # gull-wing pads: 2 mm lower, for the VALVE_COM lane
     PLACEMENT[r1] = (x - 7, 58, 270, "c")   # Z pad on top: the 24 VAC side stays up
     PLACEMENT[r2] = (x - 4, 58, 90, "c")
     PLACEMENT[rpu] = (x + 7, 56, 90, "c")
@@ -193,6 +195,10 @@ def pt(x, y):
     return pcbnew.VECTOR2I(mm(OX + x), mm(OY + y))
 
 
+def mpn_of(comp):
+    return next((f.text for f in comp.iter("field") if f.get("name") == "MPN"), None)
+
+
 def read_netlist():
     sch = os.path.join(OUT_DIR, PROJECT + ".kicad_sch")
     with tempfile.TemporaryDirectory() as tmp:
@@ -203,7 +209,7 @@ def read_netlist():
     comps = []
     for c in root.find("components"):
         sp = c.find("sheetpath")
-        comps.append(dict(ref=c.get("ref"), value=c.findtext("value"), footprint=c.findtext("footprint"),
+        comps.append(dict(ref=c.get("ref"), value=c.findtext("value"), mpn=mpn_of(c), footprint=c.findtext("footprint"),
                           tstamp=c.findtext("tstamps"), sheet_tstamps=sp.get("tstamps"),
                           sheet_names=sp.get("names")))
     sheet_files = {s.get("name"): s.find("title_block").findtext("source")
@@ -408,6 +414,9 @@ def main():
         set_3d_models(fp)
         fp.SetReference(c["ref"])
         fp.SetValue(c["value"])
+        if c["mpn"]:
+            fp.SetField("MPN", c["mpn"])
+            fp.GetFieldByName("MPN").SetVisible(False)
         # Path = sheet symbol uuid(s) + symbol uuid: links the footprint to its symbol.
         fp.SetPath(pcbnew.KIID_PATH(c["sheet_tstamps"] + c["tstamp"]))
         fp.SetSheetfile(c["sheet_file"])

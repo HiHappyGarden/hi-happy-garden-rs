@@ -171,6 +171,19 @@ FP_C = "Capacitor_SMD:C_0805_2012Metric"
 FP_C_BIG = "Capacitor_SMD:C_1206_3216Metric"
 FP_TVS = "Diode_SMD:D_SMB"
 
+# Orderable part numbers of the parts that are not generic, by value (MPN field of the symbol).
+# Only parts whose lifecycle and ratings were checked: see documents/hardware_shield.md, 9.2.
+MPN = {
+    "0.5A 60V": "MF-MSMF050/60X-2",
+    "1.1A 60V": "2920L110/60MR",
+    "DF04S": "DF04S",
+    "TPS54360BDDA": "TPS54360BDDAR",
+    "33uH": "SRP1265A-330M",
+    "LTV-814S": "LTV-814S-TA1-A",
+    "ACS724LLCTR-05AB-T": "ACS724LLCTR-05AB-T",
+    "DS3231SN#": "DS3231SN#",
+}
+
 # Hierarchy: one A3 sub-sheet per functional area, all in the root sheet.
 # (name, file, page title). Nets used on more than one sheet get global labels.
 SHEETS = [
@@ -245,9 +258,9 @@ def design():
     part("J", "Connector:Screw_Terminal_01x02", "24VAC_IN",
          "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal",
          45, 45, {"1": "AC_A", "2": "AC_B"})
-    part("F", "Device:Polyfuse", "0.5A", "Fuse:Fuse_1812_4532Metric",
+    part("F", "Device:Polyfuse", "0.5A 60V", "Fuse:Fuse_1812_4532Metric",
          65, 45, {"1": "AC_A", "2": "AC_L"})
-    part("F", "Device:Polyfuse", "1.1A", "Fuse:Fuse_1812_4532Metric",
+    part("F", "Device:Polyfuse", "1.1A 60V", "Fuse:Fuse_2920_7451Metric",
          85, 45, {"1": "AC_A", "2": "AC_V"})
     part("D", "Device:D_TVS", "SMBJ40CA", FP_TVS, 110, 45, {"1": "AC_L", "2": "AC_B"})
     part("D", "Diode_Bridge:DF04S", "DF04S", "Diode_SMD:Diode_Bridge_OnSemi_SDIP-4L",
@@ -256,14 +269,14 @@ def design():
          165, 45, {"1": "VDC", "2": "GND"})
     C(180, 45, "100nF 100V", "VDC", "GND")
     pwr_flag("VDC", 195, 40)
-    note("F1/F2: PTC hold current, rating >= 60 V. AC_L: logic supply after F1. AC_V: valve supply\n"
+    note("F1/F2: PTC hold current, rating >= 60 V (1812 stops at 33 V for 1.1 A, so F2 is a 2920). AC_L: logic supply after F1. AC_V: valve supply\n"
          "after F2 (separate PTC, so a valve short does not reset the Pico).\n"
          "DC bus about 34 V nominal, up to about 42 V unloaded.", 20, 70)
 
     # ---------------------------------------------------- buck 5 V
     on_sheet("Power", 2, 6)
-    block("5 V buck (TPS54360, Vin up to 60 V)", 15, 85, 290, 175)
-    part("U", "Regulator_Switching:TPS54360DDA", "TPS54360DDA", "Package_SO:TI_SO-PowerPAD-8_ThermalVias",
+    block("5 V buck (TPS54360B, Vin up to 60 V)", 15, 85, 290, 175)
+    part("U", "Regulator_Switching:TPS54360DDA", "TPS54360BDDA", "Package_SO:TI_SO-PowerPAD-8_ThermalVias",
          50, 115, {"2": "VDC", "4": "BUCK_RT", "3": NC, "7": "GND", "9": "GND",
                    "1": "BUCK_BOOT", "8": "BUCK_SW", "6": "BUCK_COMP", "5": "BUCK_FB"})
     C(80, 115, "2.2uF 100V", "VDC", "GND", FP_C_BIG)
@@ -287,7 +300,7 @@ def design():
          "(Iout 1.5 A, Vin up to 45 V):\n"
          "RT 243k: fsw 400 kHz.\n"
          "FB 52.3k / 10k 1%: 4.98 V.\n"
-         "L1 33uH, Isat >= 5.5 A preferred.\n"
+         "L1 33uH, Isat 11 A (SRP1265A).\n"
          "Cout 2x 47uF 10V X5R/X7R.\n"
          "Cin 2x 2.2uF 100V (C3, C22).\n"
          "COMP 6.98k + 27nF // 120pF,\n"
@@ -337,14 +350,14 @@ def design():
 
     # ---------------------------------------------------- feedback
     on_sheet("Outputs", 0, -59)
-    block("Zone output feedback (LTV-814, active low)", 15, 295, 400, 360)
+    block("Zone output feedback (LTV-814S, active low)", 15, 295, 400, 360)
     for i in range(4):
         bx = 25 + i * 94
         zone, fb = "Z%d" % (i + 1), "FB%d" % i
         mid, led = "FB_R%d" % i, "FB_LED%d" % i
         R(bx + 5, 325, "3.3k", zone, mid, FP_R_HV)
         R(bx + 20, 325, "3.3k", mid, led, FP_R_HV)
-        part("U", "Isolator:LTV-814", "LTV-814", "Package_DIP:DIP-4_W7.62mm",
+        part("U", "Isolator:LTV-814", "LTV-814S", "Package_DIP:SMDIP-4_W9.53mm",
              bx + 45, 325, {"1": led, "2": "VALVE_COM", "4": fb, "3": "GND"})
         R(bx + 65, 325, "10k", "+3V3", fb)
         C(bx + 80, 325, "1uF", fb, "GND")
@@ -354,7 +367,7 @@ def design():
     # ---------------------------------------------------- current sense + comparator
     on_sheet("Sensing", -156, 4)
     block("Valve current (ACS724 on COM return), short-circuit comparator", 416, 15, 578, 175)
-    part("U", "Sensor_Current:ACS724xLCTR-05AB", "ACS724LLCTR-05AB", "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+    part("U", "Sensor_Current:ACS724xLCTR-05AB", "ACS724LLCTR-05AB-T", "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
          442, 50, {"1": "VALVE_COM", "2": "VALVE_COM", "3": "AC_B", "4": "AC_B",
                    "8": "+5V", "5": "GND", "7": "I_RAW", "6": "I_FILT"})
     C(472, 50, "1nF", "I_FILT", "GND")
@@ -383,7 +396,7 @@ def design():
     # ---------------------------------------------------- RTC
     on_sheet("MCU", -101, -61)
     block("RTC DS3231SN (I2C0, 0x68) and I2C pull-ups", 416, 180, 578, 255)
-    part("U", "Timer_RTC:DS3231M", "DS3231SN", "Package_SO:SOIC-16W_7.5x10.3mm_P1.27mm",
+    part("U", "Timer_RTC:DS3231M", "DS3231SN#", "Package_SO:SOIC-16W_7.5x10.3mm_P1.27mm",
          447, 222, {"16": "I2C0_SCL", "15": "I2C0_SDA", "4": NC, "2": ("+3V3", 10.16), "14": "VBAT",
                     "1": NC, "3": NC, **{str(n): "GND" for n in range(5, 14)}})
     part("BT", "Device:Battery_Cell", "CR2032", "Battery:BatteryHolder_Keystone_3034_1x20mm",
@@ -506,6 +519,9 @@ class Sheet:
             effects = _deep(child(lp, "effects"))
             val = values.get(name, unq(lp[2]))
             node.append(["property", q(name), q(val), ["at", fmt(x + dx), fmt(y + dy), fmt((ang + rot) % 360)], effects])
+        if value in MPN and not power:
+            node.append(["property", q("MPN"), q(MPN[value]), ["at", fmt(x), fmt(y), "0"],
+                         ["effects", ["font", ["size", "1.27", "1.27"]], ["hide", "yes"]]])
         for num, (_, _, _, u) in symbol_pins(sym).items():
             if u in (0, unit):
                 node.append(["pin", q(num), ["uuid", q(new_uuid())]])
@@ -643,8 +659,8 @@ class Sheet:
         title = "Hi Happy Garden shield - " + self.name if self.name else "Hi Happy Garden - Pico 2 W shield"
         tree = ["kicad_sch", ["version", SCH_VERSION], ["generator", q("eeschema")],
                 ["generator_version", q("9.0")], ["uuid", q(self.uuid)], ["paper", q("A3")],
-                ["title_block", ["title", q(title)], ["date", q("2026-11-28")],
-                 ["rev", q("0.2 draft")], ["company", q("Hi Happy Garden")],
+                ["title_block", ["title", q(title)], ["date", q("2027-01-01")],
+                 ["rev", q("0.3 draft")], ["company", q("Hi Happy Garden")],
                  ["comment", "1", q("Generated by hardware/shield/scripts/gen_schematic.py")],
                  ["comment", "2", q("Design notes: documents/hardware_shield.md")]],
                 ["lib_symbols"] + list(self.lib_symbols.values())]
@@ -684,11 +700,11 @@ def root_overview(root, subs):
     root.text("Sheets are linked by global labels (same name = same net) and by the power symbols\n"
               "GND, +5V, +3V3. Local labels are private to their sheet.", 25.4, 40.64, 1.524)
     contents = {
-        "Power": "J1 24 VAC in, F1/F2 PTC, TVS, bridge, bulk C\nTPS54360 buck 5 V, SS14 OR-ing into VSYS",
+        "Power": "J1 24 VAC in, F1/F2 PTC, TVS, bridge, bulk C\nTPS54360B buck 5 V, SS14 OR-ing into VSYS",
         "MCU": "Pico 2 W on 2x 1x20 female headers, RESET\nDS3231 RTC + CR2032, I2C pull-ups\n"
                "J3 front panel (2x6 IDC), J4 UART, M3 holes",
         "Outputs": "K1-K4 zone relays, K5 master (MV) with drivers\nJ2 valve terminal, TVS per output\n"
-                   "LTV-814 zone output feedback FB0..FB3",
+                   "LTV-814S zone output feedback FB0..FB3",
         "Sensing": "ACS724 on valve COM return, I_SENSE (ADC0)\nLM393 window comparator OC_FAULT_N\n"
                    "24 V presence divider SUP_SENSE (ADC2)",
     }

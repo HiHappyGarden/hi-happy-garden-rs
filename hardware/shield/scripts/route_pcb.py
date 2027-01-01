@@ -196,7 +196,7 @@ def export_dsn(board, dsn, areas, costs, keep=None, drop_pins=frozenset()):
 
 def run_freerouting(freerouting, dsn, ses, neckdown):
     cmd = ["unshare", "-rn", freerouting, "--gui.enabled=false", "-de", dsn, "-do", ses,
-           "--router.autorouter.max_passes=100", "--router.automatic_neckdown=%s" % str(neckdown).lower(),
+           "--router.autorouter.max_passes=12", "--router.automatic_neckdown=%s" % str(neckdown).lower(),
            "--router.fanout.enabled=false"]
     print("running:", " ".join(cmd))
     res = subprocess.run(cmd, capture_output=True, text=True)

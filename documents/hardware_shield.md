@@ -1,6 +1,6 @@
 # Shield hardware — Hi Happy Garden
 
-Stato al 2026-11-29. Documento di progetto. Lo schema KiCad (fogli A3) e una prima bozza del PCB
+Stato al 2027-01-01. Documento di progetto. Lo schema KiCad (fogli A3) e una prima bozza del PCB
 con sbroglio automatico sono in `hardware/shield/` (§9). Il firmware non è ancora stato
 modificato: i task sono descritti nel §8.
 
@@ -81,10 +81,11 @@ Il datasheet della Pico raccomanda di tenere sotto i 300 mA il carico sul pin `3
   MBR120, come nello schema di sviluppo). Così la Pico resta collegabile via USB per debug
   anche con lo shield alimentato: il diodo VBUS→VSYS interno alla Pico e lo Schottky dello
   shield fanno da OR-ing.
-- **Buck: TPS54360** (ingresso 4,5–60 V), non sincrono, con diodo B360. L'LM2596 originale
+- **Buck: TPS54360B** (ingresso 4,5–60 V), non sincrono, con diodo B360. L'LM2596 originale
   arriva solo a 40 V: troppo poco con un trasformatore a vuoto. Dimensionamento nel §4.1.
 - **Protezioni d'ingresso:** PTC F1 da 0,5 A per la logica e F2 da 1,1 A per le valvole
-  (correnti di mantenimento), entrambi con tensione nominale di almeno 60 V. TVS bidirezionale
+  (correnti di mantenimento), entrambi con tensione nominale di almeno 60 V. F1 è in formato 1812,
+  F2 in 2920: nel formato 1812 i PTC da 1,1 A arrivano al massimo a 33 V (§9.2). TVS bidirezionale
   SMBJ40CA sul lato logica. Il picco a rete alta è di circa 37 V (24 VAC + 10 %), quindi la TVS
   deve avere una tensione di lavoro di almeno 40 V. Il condensatore bulk è da 470 µF 63 V.
 - **Reset:** pulsante su RUN (pin 30) verso GND, utile in banco.
@@ -92,7 +93,8 @@ Il datasheet della Pico raccomanda di tenere sotto i 300 mA il carico sul pin `3
 ### 4.1 Dimensionamento del buck
 
 Calcolato con le equazioni della procedura di progetto del datasheet TI **SLVSBB4G**
-(§8.2.2, numeri di equazione tra parentesi). Costanti dal datasheet: V_REF 0,8 V,
+(§8.2.2, numeri di equazione tra parentesi). Il componente montato è il TPS54360**B**, che ha gli
+stessi parametri usati qui (formula di RT, gm, limite di corrente): i valori non cambiano. Costanti dal datasheet: V_REF 0,8 V,
 gm_ea 350 µA/V, gm_ps 12 A/V, tempo di on minimo 135 ns.
 
 Ipotesi di progetto: V_OUT 5 V, I_OUT massima **1,5 A** (carico stimato circa 0,8 A, vedi
@@ -106,7 +108,7 @@ f_SW 400 kHz, diodo 0,7 V, DCR dell'induttore 50 mΩ (ipotesi).
 | Partitore FB | (42) R_HS = R_LS × (V_OUT − 0,8) / 0,8 | **52,3 kΩ / 10 kΩ 1 %** → 4,98 V |
 | Induttore | (28) L_min = 24,7 µH a 45 V con K_IND 0,3 | **33 µH** (il 22 µH di prima era troppo piccolo) |
 | Ripple dell'induttore | (29) 0,34 A a 45 V, 0,28 A a 20 V (deve restare > 0,15 A) | ok |
-| Picco nell'induttore | (31) 1,67 A | Isat ≥ 5,5 A consigliata dal datasheet (limite di corrente del TPS54360), minimo assoluto > 1,7 A |
+| Picco nell'induttore | (31) 1,67 A | Isat ≥ 5,5 A consigliata dal datasheet (limite di corrente del TPS54360), minimo assoluto > 1,7 A. SRP1265A-330M: Isat 11 A, DCR 48 mΩ tipica |
 | C_OUT per gradino di carico | (32) > 25 µF (gradino 1 A, 4 %) | |
 | C_OUT per sovraelongazione | (33) > 32,4 µF (da 1,5 A a 0,5 A) | |
 | C_OUT per ripple | (34) > 4,2 µF; ESR (35) < 74 mΩ | |
@@ -169,7 +171,7 @@ valvole.
 
 ### 5.2 Feedback delle zone (FB0–FB3)
 
-Un LTV-814 (ingresso bidirezionale, va bene in AC) per zona, collegato tra l'uscita della zona
+Un LTV-814S (ingresso bidirezionale, va bene in AC; versione SMD) per zona, collegato tra l'uscita della zona
 (**dopo** il contatto del relè) e COM.
 
 - **Ingresso:** circa 6,8 kΩ in serie (circa 5 mA al picco). Dissipa circa 0,1 W, quindi
@@ -213,7 +215,8 @@ filtro e clamp verso 3V3 (BAT54S).
 ### 5.6 RTC (I2C0)
 
 DS3231SN sulla scheda (SO-16W, ±2 ppm), indirizzo 0x68, portabatteria CR2032. Nello schema usa
-il simbolo KiCad `Timer_RTC:DS3231M`, che ha la stessa piedinatura SO-16; il valore è DS3231SN. Pull-up da 4,7 kΩ su
+il simbolo KiCad `Timer_RTC:DS3231M`, che ha la stessa piedinatura SO-16; il valore è DS3231SN# (con il
+`#`: il codice senza è fuori produzione). Pull-up da 4,7 kΩ su
 GP16/GP17. La EEPROM AT24C32 dei moduli commerciali non serve: il firmware non la usa.
 
 ### 5.7 Connettore del pannello frontale (J_PANEL)
@@ -493,7 +496,7 @@ tutto in fogli A3:
 | 1 | `hhg-shield.kicad_sch` | radice: i quattro fogli, il loro contenuto e le net globali di ciascuno |
 | 2 | `power.kicad_sch` | ingresso 24 VAC e protezioni, ponte, buck 5 V, OR-ing su VSYS |
 | 3 | `mcu.kicad_sch` | Pico 2 W, reset, RTC, connettori pannello e UART, fori |
-| 4 | `outputs.kicad_sch` | relè K1–K5 con driver, morsetto J2 con TVS, feedback LTV-814 |
+| 4 | `outputs.kicad_sch` | relè K1–K5 con driver, morsetto J2 con TVS, feedback LTV-814S |
 | 5 | `sensing.kicad_sch` | ACS724, comparatore a finestra LM393, presenza 24 V |
 
 Le net usate su più fogli hanno etichette globali; le altre sono locali al foglio e sul PCB
@@ -518,7 +521,7 @@ a 2 strati, fori M3 negli angoli.
 | Zona | Posizione | Contenuto |
 |---|---|---|
 | Ingresso 24 VAC | in alto a sinistra | J1, F1, F2, TVS, ponte, C bulk |
-| Buck 5 V | a sinistra, al centro | TPS54360, L1, diodo, condensatori; tracciato a mano (vedi sotto) |
+| Buck 5 V | a sinistra, al centro | TPS54360B, L1, diodo, condensatori; tracciato a mano (vedi sotto) |
 | Valvole | in alto a destra | J2 con la TVS di ogni uscita; da sinistra COM, MV, Z4, Z3, Z2, Z1 (morsetto ruotato di 180° per avere gli ingressi dei fili verso il bordo); ACS724 accanto a COM |
 | Relè | al centro | da sinistra K5, K4, K3, K2, K1, verticali: contatti NO/NC verso i morsetti, bobina e COM verso i driver |
 | Feedback | sotto i driver | optoisolatori con l'ingresso verso l'alto (24 VAC) e l'uscita verso la logica; tra driver e opto un corridoio per VALVE_COM |
@@ -559,14 +562,15 @@ a 2 strati, fori M3 negli angoli.
     script toglie dal DSN i pin delle altre. Le net AC però devono restarci, altrimenti
     Freerouting applica ai loro pad l'isolamento di 0,2 mm invece di 0,5 mm;
   - il risultato cambia un po' da un'esecuzione all'altra.
-- **Verifica** (2026-11-29, `kicad-cli`): ERC con 0 violazioni; DRC senza errori, 0 connessioni
+- **Verifica** (2027-01-01, `kicad-cli`): ERC con 0 violazioni; DRC senza errori, 0 connessioni
   mancanti, parità schema/PCB senza differenze, serigrafia senza sovrapposizioni. Resta solo
   l'avviso `lib_footprint_mismatch` sulla Pico (vedi sotto).
-- **Risultato:** 241 via (134 di cucitura). Piste sul lato inferiore 978 mm contro 2630 mm della
-  prima bozza. Nessuna pista AC nella zona logica, nessuna pista di altre net dentro il buck.
-  Restano 4 tratti di segnale da 0,2 mm e, sui pin a passo 1,27 mm dell'ACS724, 6 tratti AC
-  ristretti a 0,6–0,75 mm. Il pad 23 (GND) della Pico ha il collegamento pieno al piano,
-  perché le piste vicine tagliavano i raggi del thermal.
+- **Risultato:** 272 via. Piste sul lato inferiore 1099 mm. Nessuna pista AC nella zona logica,
+  nessuna pista di +5V o VDC aggiunta dal router dentro il buck. Restano 5 tratti di segnale da
+  0,2–0,24 mm e 7 tratti AC ristretti a 0,6–0,75 mm. I pad 28 (GND) della Pico e 2 (GND) di J3
+  hanno il collegamento pieno al piano, perché le piste vicine tagliavano i raggi del thermal.
+- **Posizioni sensibili:** il risultato dipende molto da U3–U6, F2 e C2 in `gen_pcb.py`. Con spostamenti
+  di 0,5–1 mm il router può lasciare connessioni aperte: controllare sempre la riga `DRC` finale.
 - **Serigrafia:** i riferimenti in conflitto sono spostati in automatico attorno al componente.
   I riferimenti dei TVS D6–D14 stanno solo sullo strato Fab, perché sotto il morsetto c'è posto
   solo per le etichette Z1…COM.
@@ -617,12 +621,37 @@ c'è un'interferenza.
 - **Da fare:** fori per display, encoder e LED RGB nel coperchio, insieme alla scheda del
   pannello (§5.7); valvola di sfiato anticondensa, utile per una scatola stagna all'esterno.
 
+### 9.2 Componenti: ciclo di vita e montaggio
+
+Verifica del 2027-01-01 su datasheet dei costruttori e distributori. I codici ordinabili sono nel
+campo `MPN` dei simboli (tabella `MPN` in `gen_schematic.py`).
+
+| Rif. | Prima | Problema | Adesso |
+|---|---|---|---|
+| U1 | TPS54360DDA | sconsigliato da TI per i nuovi progetti (SLVAEA1) | **TPS54360BDDAR**, stessi pin e stesso footprint |
+| L1 | SRP1245A da 33 µH | non esiste: la serie si ferma a 22 µH | **SRP1265A-330M**, stesse piazzole raccomandate, alta 6,2 mm invece di 4,8 |
+| F2 | 1,1 A in 1812 | non esiste a 60 V: in 1812 il massimo è 33 V | **2920L110/60MR**, formato 2920 (alternativa: Yageo SMD2920B110TF/60) |
+| F1 | 0,5 A in 1812, generico | molti PTC da 0,5 A in 1812 sono solo da 15–30 V | **MF-MSMF050/60X-2** (60 V), stesso footprint |
+| U3–U6 | LTV-814, DIP-4 a foro passante | attivo, ma unici integrati da saldare a mano | **LTV-814S-TA1-A**, SMD, stessi pin |
+| U9 | DS3231SN | codice senza `#` fuori produzione | **DS3231SN#**, stesso componente in versione RoHS |
+| U7 | ACS724LLCTR-05AB | codice incompleto | **ACS724LLCTR-05AB-T** |
+| D2 | DF04S | nessuno: attivo. DF04S1 e DF04S2 sono invece obsoleti | invariato |
+
+- **Fori passanti rimasti**, tutti voluti: relè, morsetti, connettori, strip della Pico, pulsante e
+  C1 (corrente o sforzo meccanico).
+- **Footprint di L1:** si usa `L_Bourns_SRP1245A`, perché KiCad non ha quello della SRP1265A e
+  le piazzole raccomandate dai due datasheet coincidono (14,2 / 8,0 / 5,0 mm).
+- **PTC in temperatura:** F2 tiene 1,1 A a 23 °C e meno in una scatola al sole. Da confrontare con
+  la curva di derating e con i circa 0,6 A di una zona più MV.
+- **Da controllare prima dell'ordine:** stato di D3, D4, TVS, transistor, relè e morsetti, che sono
+  componenti generici con più costruttori e non hanno ancora un `MPN`; disponibilità di DS3231SN# e
+  ACS724, che hanno tempi di consegna lunghi.
+
 ## 10. Punti aperti
 
 - Revisione a vista dello sbroglio (elenco in «Punti aperti dello sbroglio», §9).
-- Scelta dei componenti reali del buck (L1 33 µH con Isat adeguata, C7/C8 con derating
-  verificato) e verifica sul banco della stabilità (§4.1).
-- Scelta finale dei componenti: taglia dei PTC e del trasformatore, valori finali delle soglie.
+- Scelta dei componenti reali del buck (C7/C8 con derating verificato) e verifica sul banco della stabilità (§4.1).
+- Scelta finale dei componenti: taglia del trasformatore, valori finali delle soglie.
 - Progetto della scheda del pannello (connettore 2×6 del §5.7).
 - Contenitore: verifica del modello (§9.1) con lo STEP ufficiale Hammond; scelta dei
   pressacavi; fori del pannello frontale.

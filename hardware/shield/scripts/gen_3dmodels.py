@@ -8,8 +8,8 @@
 # any later version.
 """Generates simplified STEP models for the shield parts that have none in the KiCad library.
 
-The KiCad 9 library references Fuse_1812_4532Metric.step and L_Bourns_SRP1245A.step, but
-neither file exists in kicad-packages3D. This writes block models (coloured boxes: body and
+The KiCad 9 library references Fuse_1812_4532Metric.step, Fuse_2920_7451Metric.step and
+L_Bourns_SRP1245A.step, but none of them exists in kicad-packages3D. This writes block models (coloured boxes: body and
 terminals) into ../3dmodels/, sized from the footprint fabrication outline. They are good
 enough for the 3D view, the STEP export and the enclosure fit, not for the part's exact shape.
 The heights are maximum values to be checked against the datasheet of the part actually used.
@@ -35,11 +35,17 @@ MODELS = {
         (-2.25, -1.6, 0.0, -1.75, 1.6, 1.0, TIN),
         (1.75, -1.6, 0.0, 2.25, 1.6, 1.0, TIN),
     ],
-    # Bourns SRP1245A: fab outline 12.6 x 12.5 mm, height 4.5 mm max
-    "L_Bourns_SRP1245A": [
-        (-6.0, -6.25, 0.0, 6.0, 6.25, 4.5, DARK),
-        (-6.3, -2.5, 0.0, -6.0, 2.5, 1.5, TIN),
-        (6.0, -2.5, 0.0, 6.3, 2.5, 1.5, TIN),
+    # 2920 PTC: body 7.4 x 5.1 mm, height 1.5 mm (varies by part, check the datasheet)
+    "Fuse_2920_7451Metric": [
+        (-3.0, -2.55, 0.0, 3.0, 2.55, 1.5, PTC),
+        (-3.7, -2.55, 0.0, -3.0, 2.55, 1.5, TIN),
+        (3.0, -2.55, 0.0, 3.7, 2.55, 1.5, TIN),
+    ],
+    # Bourns SRP1265A: 13.5 x 12.5 mm over the terminals, height 6.2 +/- 0.3 mm
+    "L_Bourns_SRP1265A": [
+        (-6.4, -6.25, 0.0, 6.4, 6.25, 6.5, DARK),
+        (-6.75, -2.35, 0.0, -6.4, 2.35, 2.75, TIN),
+        (6.4, -2.35, 0.0, 6.75, 2.35, 2.75, TIN),
     ],
 }
 
