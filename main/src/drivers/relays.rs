@@ -477,15 +477,13 @@ impl Relays {
     /// The first zone, `except` aside, whose output is live (feedback low).
     /// A failed read counts as live, the safe side.
     fn live_zone(&self, except: Option<GpioPeripheral>) -> Option<GpioPeripheral> {
-        // ZONES
-        //     .into_iter()
-        //     .filter(|zone| Some(zone.gpio) != except)
-        //     .find(|zone| {
-        //         Self::get_relay_feedback(zone.gpio)
-        //             .is_some_and(|fb| self.0.read(&fb).unwrap_or(0) == 0)
-        //     })
-        //     .map(|it| it.gpio)
-        todo!("Implement live_zone logic to find the first live zone, except {:?}", except);
+        Self::ZONES
+            .into_iter()
+            .filter(|zone| Some(*zone) != except)
+            .find(|zone| {
+                Self::get_relay_feedback(*zone)
+                    .is_some_and(|fb| self.0.read(&fb).unwrap_or(0) == 0)
+            })
     }
 
     /// Samples the valve current once per tick over [`CURRENT_WINDOW`].

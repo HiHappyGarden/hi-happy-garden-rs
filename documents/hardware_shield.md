@@ -453,8 +453,6 @@ Branch `feat/relay_feedback`, lavoro in corso.
   - `turn_off_all_relays` spegne le 4 zone tramite `set_relay_state`. `Sprinkler::switch_relay`
     passa da `Relays::set_relay_state`.
 - **Da fare (TODO nel codice):**
-  - `live_zone()` è un `todo!()`: con la logica di feedback attiva ogni accensione va in panic al
-    passo 1.
   - Molti ritorni sono ancora `UnhandledError` invece del guasto o di `GPIOFail`.
   - Passo 5 (controllo durante l'irrigazione) non implementato.
 - `RelayFb*` e `OcFault` sono configurati `NoPull` perché il pull-up è sullo shield. Sulla scheda
